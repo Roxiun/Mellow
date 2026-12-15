@@ -29,6 +29,8 @@ public class ProviderManager {
                 selected = ProviderId.BORDIC;
             } else if (config.statsProvider == 4) {
                 selected = ProviderId.BEDLIFY;
+            } else if (config.statsProvider == 5) {
+                selected = ProviderId.SMART_KEYLESS;
             }
         }
 

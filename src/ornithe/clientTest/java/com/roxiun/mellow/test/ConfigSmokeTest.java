@@ -36,6 +36,9 @@ final class ConfigSmokeTest {
             config.save();
             verifyDependencies(config);
             ConfigManager.createProfile(temporary);
+            config.statsProvider = 3;
+            config.smartKeylessMigrated = false;
+            config.save();
             verifyDependencies(config);
             ConfigManager.openProfile(profile);
             verifyDependencies(config);
@@ -56,6 +59,12 @@ final class ConfigSmokeTest {
                 com.roxiun.mellow.stats.StatScope.MURDER_MYSTERY, config), new int[]{8, 2, 1}), "MurderMystery order did not reach renderer");
             verifyHuds(config);
             ConfigManager.openProfile(temporary);
+            require(config.statsProvider == 5 && config.smartKeylessMigrated, "Bordic profile did not migrate");
+            config.statsProvider = 2;
+            config.save();
+            ConfigManager.openProfile(profile);
+            ConfigManager.openProfile(temporary);
+            require(config.statsProvider == 2, "Manual Abyss choice was overwritten");
             ConfigManager.openProfile(profile);
             require(config.upgradesTrapsHUD.headingColor.getRawArgb() == 0xff123456,
                 "HUD color lost after profile switch");

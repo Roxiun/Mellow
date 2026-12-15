@@ -89,7 +89,7 @@ Each target has its own build script. Keep MCP development names on both targets
 
 ## Usage
 
-Open OneConfig with **Right Shift**. New configurations use **Bordic** for keyless stats; existing provider choices are preserved. Disable **Show Automatic Stats Errors** to hide background errors.
+Open OneConfig with **Right Shift**. The default **Smart Keyless** provider uses Abyss first and falls back to Bordic when Abyss is rate limited. Existing Abyss and Bordic profiles switch to Smart Keyless once. You can still select either provider manually. Disable **Show Automatic Stats Errors** to hide background errors.
 
 Match stats fetch automatically. `/who` is optional; use `/refresh` to re-fetch stats during a supported live match.
 

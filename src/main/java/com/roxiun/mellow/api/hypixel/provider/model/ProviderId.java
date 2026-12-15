@@ -6,4 +6,5 @@ public enum ProviderId {
     ABYSS,
     BORDIC,
     BEDLIFY,
+    SMART_KEYLESS,
 }

@@ -105,7 +105,7 @@ public class StatusCommand extends CommandBase {
         if (!hasHypixelKey && !hasLunaKey && !useCache) {
             ChatUtils.sendCommandMessage(
                 sender,
-                "§cSet a Hypixel or Luna API key, or select Bordic or Bedlify as your Stats Provider in OneConfig first."
+                "§cSet a Hypixel or Luna API key, or select Smart Keyless, Bordic or Bedlify as your Stats Provider in OneConfig first."
             );
             return;
         }
@@ -510,7 +510,7 @@ public class StatusCommand extends CommandBase {
     private boolean useCacheStatusProvider() {
         return config == null
             ? bordicStatusProvider
-            : config.statsProvider == 3 || config.statsProvider == 4;
+            : config.statsProvider == 3 || config.statsProvider == 4 || config.statsProvider == 5;
     }
 
     private String getString(JsonObject json, String key) {

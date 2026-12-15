@@ -16,6 +16,7 @@ import com.roxiun.mellow.api.hypixel.provider.HypixelPublicApi;
 import com.roxiun.mellow.api.hypixel.provider.NadeshikoApi;
 import com.roxiun.mellow.api.hypixel.provider.ProviderManager;
 import com.roxiun.mellow.api.hypixel.provider.StatsProvider;
+import com.roxiun.mellow.api.hypixel.provider.SmartKeylessProvider;
 import com.roxiun.mellow.api.coral.CoralApi;
 import com.roxiun.mellow.autoupdate.ModrinthUpdater;
 import com.roxiun.mellow.cache.PlayerCache;
@@ -148,8 +149,11 @@ public class Mellow {
         providerManager = new ProviderManager();
         providerManager.register(new HypixelPublicApi(config));
         providerManager.register(new NadeshikoApi());
-        providerManager.register(new AbyssApi());
-        providerManager.register(new BordicApi());
+        AbyssApi abyss = new AbyssApi();
+        BordicApi bordic = new BordicApi();
+        providerManager.register(abyss);
+        providerManager.register(bordic);
+        providerManager.register(new SmartKeylessProvider(abyss, bordic));
         providerManager.register(new BedlifyApi());
 
         coralApi = new CoralApi();
