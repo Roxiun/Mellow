@@ -1,31 +1,17 @@
 package com.roxiun.mellow.util.nametag;
 
-import com.roxiun.mellow.util.RgbaColor;
-import com.roxiun.mellow.Mellow;
 import com.roxiun.mellow.config.MellowOneConfig;
 import com.roxiun.mellow.util.hitbox.TeamHitboxColorResolver;
-import net.minecraft.entity.EntityLivingBase;
-import net.minecraft.entity.player.EntityPlayer;
+import net.minecraft.entity.Entity;
 
 public final class NametagContextResolver {
     private NametagContextResolver() {}
 
-    public static void prepare(EntityLivingBase entity, MellowOneConfig config) {
-        NametagRenderContext.clear();
-
-        if (config == null) {
+    public static void prepare(Entity entity, MellowOneConfig config) {
+        if (config == null || !config.coloredNametagBackgrounds) {
+            NametagRenderContext.clear();
             return;
         }
-
-        NametagRenderContext.setColor(resolveNametagColor(entity, config));
+        NametagRenderContext.setColor(TeamHitboxColorResolver.resolveTeamHitboxColor(entity, config, 255));
     }
-
-    private static RgbaColor resolveNametagColor(EntityLivingBase entity, MellowOneConfig config) {
-        if (!config.coloredNametagBackgrounds) {
-            return null;
-        }
-
-        return TeamHitboxColorResolver.resolveTeamHitboxColor(entity, config, 255);
-    }
-
 }

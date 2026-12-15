@@ -20,6 +20,7 @@
     "platform.HudEventsMixin",
     "platform.TabEventsMixin",
     "nametag.NametagContextMixin",
+    "nametag.LabelContextMixin",
     "platform.ChatPacketAccessor",
     "platform.ChatEventsMixin",
     "PlayerTabOverlayAccessor",

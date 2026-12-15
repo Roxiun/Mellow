@@ -14,6 +14,11 @@ public abstract class NametagContextMixin {
     @WrapMethod(method = "renderName(Lnet/minecraft/entity/EntityLivingBase;DDD)V")
     private void mellow$nametag(EntityLivingBase entity, double x, double y, double z,
                                 Operation<Void> original) {
+        // Sneaking labels draw their own quad instead of calling renderLivingLabel.
+        if (!entity.isSneaking()) {
+            original.call(entity, x, y, z);
+            return;
+        }
         try {
             NametagContextResolver.prepare(entity, Mellow.config);
             original.call(entity, x, y, z);

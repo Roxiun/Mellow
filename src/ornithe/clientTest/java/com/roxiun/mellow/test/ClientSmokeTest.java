@@ -107,6 +107,53 @@ public final class ClientSmokeTest implements ClientModInitializer {
         }
     }
 
+    static void verifyLabel(Minecraft mc) throws ReflectiveOperationException {
+        var render = net.minecraft.client.renderer.entity.Render.class;
+        java.lang.reflect.Field vertices;
+        try {
+            vertices = render.getDeclaredField("polynametag$vertexData");
+        } catch (NoSuchFieldException olderRenderer) {
+            return; // Only the newer renderer buffers packed vertices.
+        }
+        vertices.setAccessible(true);
+        var draw = render.getDeclaredMethod("renderLivingLabel", net.minecraft.entity.Entity.class,
+            String.class, double.class, double.class, double.class, int.class);
+        draw.setAccessible(true);
+        var rm = mc.getRenderManager();
+        var viewer = rm.livingPlayer;
+        var board = mc.theWorld.getScoreboard();
+        var team = board.createTeam("label-test");
+        team.setNamePrefix("§c");
+        board.addPlayerToTeam(mc.thePlayer.getName(), team.getRegisteredName());
+        var config = Mellow.config;
+        boolean enabled = config.coloredNametagBackgrounds;
+        boolean compat = config.coloredNametagAffectPolyNametag;
+        try {
+            rm.cacheActiveRenderInfo(mc.theWorld, mc.fontRendererObj, mc.thePlayer, null, mc.gameSettings, 0f);
+            var renderer = rm.getEntityRenderObject(mc.thePlayer);
+            config.coloredNametagBackgrounds = true;
+            config.coloredNametagAffectPolyNametag = false;
+            draw.invoke(renderer, mc.thePlayer, "Test", 0d, 0d, 0d, 64);
+            int original = ((int[]) vertices.get(null))[3];
+            config.coloredNametagAffectPolyNametag = true;
+            draw.invoke(renderer, mc.thePlayer, "Test", 0d, 0d, 0d, 64);
+            int actual = ((int[]) vertices.get(null))[3];
+            var color = com.roxiun.mellow.util.hitbox.TeamHitboxColorResolver.resolveTeamHitboxColor(mc.thePlayer, config, 255);
+            int abgr = (original & 0xff000000) | (color.getBlue() << 16) | (color.getGreen() << 8) | color.getRed();
+            if (actual != abgr || actual == original)
+                throw new AssertionError("Direct player label lost team colour or opacity");
+            team.setNamePrefix("");
+            draw.invoke(renderer, mc.thePlayer, "Test", 0d, 0d, 0d, 64);
+            if (((int[]) vertices.get(null))[3] != original)
+                throw new AssertionError("Team colour leaked to an uncoloured label");
+        } finally {
+            board.removeTeam(team);
+            rm.livingPlayer = viewer;
+            config.coloredNametagBackgrounds = enabled;
+            config.coloredNametagAffectPolyNametag = compat;
+        }
+    }
+
     private int polyBackground() throws ReflectiveOperationException {
         var renderer = org.polyfrost.polynametag.client.NametagRenderer.class;
         try {

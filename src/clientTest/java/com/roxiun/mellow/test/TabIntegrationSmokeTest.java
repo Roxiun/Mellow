@@ -86,6 +86,7 @@ final class TabIntegrationSmokeTest {
             Mellow.config.tabStats = true;
             Mellow.config.extendedTabStatsView = true;
 //? if ornithe {
+            if (FabricLoader.getInstance().isModLoaded("polynametag")) ClientSmokeTest.verifyLabel(mc);
             Mellow.config.bedwarsStatOrder = new String[]{"Stars", "Name", "FKDR", "WLR", "Ping"};
 //?} else {
 /*            setColumns(1, 2, 3, 5, 13);
