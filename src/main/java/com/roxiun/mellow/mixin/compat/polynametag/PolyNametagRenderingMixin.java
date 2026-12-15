@@ -9,10 +9,10 @@ import com.roxiun.mellow.Mellow;
 *///?}
 import com.roxiun.mellow.util.nametag.NametagRenderContext;
 //? if ornithe {
-import org.spongepowered.asm.mixin.*;
-import org.spongepowered.asm.mixin.injection.*;
-import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
-/** PolyNametag 1.2.1 uses packed ARGB and its new client renderer. */
+import com.llamalad7.mixinextras.injector.ModifyReturnValue;
+import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.Pseudo;
+import org.spongepowered.asm.mixin.injection.At;
 //?} else {
 /*import org.spongepowered.asm.mixin.Dynamic;
 import org.spongepowered.asm.mixin.Mixin;
@@ -24,15 +24,19 @@ import org.spongepowered.asm.mixin.injection.invoke.arg.Args;
 *///?}
 @Pseudo
 //? if ornithe {
-@Mixin(targets="org.polyfrost.polynametag.client.NametagRenderer",remap=false)
+@Mixin(targets = "org.polyfrost.polynametag.client.NametagRenderer", remap = false)
 public abstract class PolyNametagRenderingMixin {
- @Inject(method={"backgroundColor(I)I","backgroundArgb()I"},at=@At("RETURN"),cancellable=true,require=1)
- private static void mellow$background(CallbackInfoReturnable<Integer> cir) {
-  var config=Mellow.config;
-  var color=NametagRenderContext.getColor();
-  if(config!=null && config.coloredNametagBackgrounds && config.coloredNametagAffectPolyNametag && color!=null)
-   cir.setReturnValue((cir.getReturnValue() & 0xff000000) | (color.getRGB() & 0xffffff));
- }
+    // A static ModifyReturnValue handler supports both the static 1.2 method and the instance method in 1.3+.
+    @ModifyReturnValue(method = {"backgroundColor(I)I", "backgroundArgb()I"}, at = @At("RETURN"), require = 1)
+    private static int mellow$background(int original) {
+        var config = Mellow.config;
+        if (config == null || !config.coloredNametagBackgrounds || !config.coloredNametagAffectPolyNametag) {
+            return original;
+        }
+
+        var color = NametagRenderContext.getColor();
+        return color == null ? original : (original & 0xff000000) | (color.getRGB() & 0xffffff);
+    }
 //?} else {
 /*@Mixin(targets = "org.polyfrost.polynametag.render.NametagRenderingKt", remap = false)
 public class PolyNametagRenderingMixin {
