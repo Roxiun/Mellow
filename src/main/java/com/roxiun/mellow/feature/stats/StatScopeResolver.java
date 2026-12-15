@@ -24,6 +24,7 @@ public final class StatScopeResolver {
             return false;
         }
         StatScope scope = resolveSupportedScope(snapshot);
+        if (snapshot.isReplay()) return scope != null;
         // Other games need a game server, not an inferred match-start signal.
         return scope != null && !snapshot.isLobby() && (scope == StatScope.BEDWARS
             ? snapshot.isInBedwarsMatch()

@@ -398,7 +398,7 @@ public class PlayerCache {
         }
 
         if (
-            context != ProfileFetchContext.PREGAME &&
+            context != ProfileFetchContext.NAME_ONLY &&
             PlayerUtils.hasTrustedTabUuid(playerName)
         ) {
             String uuid = PlayerUtils.getUUIDFromPlayerName(playerName);

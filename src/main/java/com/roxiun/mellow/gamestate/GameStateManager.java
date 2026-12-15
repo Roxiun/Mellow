@@ -112,6 +112,7 @@ public class GameStateManager {
 
     public void onChat(String message) {
         GameSnapshot current = snapshot.get();
+        if (current.isReplay()) return;
         if (current.isOnHypixel() && current.getGameType() == GameType.BEDWARS
             && current.getPhase() != GamePhase.LOBBY
             && (com.roxiun.mellow.feature.bedwars.BedwarsChatSignalParser.isBedwarsStartMessage(message)
@@ -143,9 +144,15 @@ public class GameStateManager {
         GameSnapshot current = snapshot.get();
         ScoreboardObservation observation = ScoreboardObservation.parse(title, lines,
             current.getPhase() != GamePhase.LIVE);
-        GameType type = locationGameType != null ? locationGameType : observation.gameType != null ? observation.gameType : current.getGameType();
-        GamePhase phase = type == GameType.BEDWARS
-            ? ScoreboardObservation.resolve(current.getPhase(), locationLobby, observation) : current.getPhase();
+        GameType type = locationGameType != null ? locationGameType : observation.gameType;
+        GamePhase phase = current.getPhase();
+        if (observation.replay && !locationLobby && locationGameType == null) {
+            phase = GamePhase.REPLAY;
+        } else {
+            if (current.isReplay()) phase = GamePhase.UNKNOWN;
+            else if (type == null) type = current.getGameType();
+            if (type == GameType.BEDWARS) phase = ScoreboardObservation.resolve(phase, locationLobby, observation);
+        }
         publish(new GameSnapshot(true, current.getServerName(), type, current.getMode(), current.getMap(), phase,
             title, lines, current.getPartyState(), current.getStateVersion() + 1, sessionId,
             observation, System.currentTimeMillis()));

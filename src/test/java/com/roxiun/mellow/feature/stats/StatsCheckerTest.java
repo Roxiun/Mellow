@@ -9,6 +9,13 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class StatsCheckerTest {
+    @Test public void replayLookupUsesRecordedNameAndExcludesTheViewer() {
+        UUID recorded = UUID.fromString("00000000-0000-2000-8000-000000000000");
+        assertEquals("Player_1", StatsChecker.replayPlayerName("Player_1§r", recorded));
+        assertNull(StatsChecker.replayPlayerName("Player_1", UUID.randomUUID()));
+        assertNull(StatsChecker.replayPlayerName("[Viewer] Player_1", recorded));
+    }
+
     private final TagReport tags = new TagReport(Collections.singletonList(
         new PlayerTag("Coral", "sniper", "Sniper", "S", true)), Collections.emptyMap());
 

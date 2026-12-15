@@ -89,6 +89,24 @@ public class GameContextTest {
         assertNull(manager.getSnapshot().getStatsGame());
     }
 
+    @Test public void replayUsesRecordedGameWithoutStartingALiveMatch() {
+        GameStateManager manager = new GameStateManager();
+        manager.onWorldChange();
+        manager.updateFromScoreboard("REPLAY", Arrays.asList(
+            "Replay from 🐍mini190CB", "Game: Bed Wars🏀", "Mode: Doubles👹", "Map: Mirage🎉"));
+        GameSnapshot replay = manager.getSnapshot();
+        assertTrue(replay.isReplay());
+        assertSame(GameRegistry.BEDWARS, replay.getStatsGame());
+        assertTrue(StatScopeResolver.isSupportedStatsSession(replay));
+        assertFalse(replay.isInBedwarsMatch());
+        manager.onChat("Protect your bed and destroy the enemy beds.");
+        assertTrue(manager.getSnapshot().isReplay());
+        manager.updateFromScoreboard("REPLAY", Arrays.asList("Game: Unknown", "Map: Bed Wars"));
+        assertFalse(StatScopeResolver.isSupportedStatsSession(manager.getSnapshot()));
+        manager.onWorldChange();
+        assertFalse(manager.getSnapshot().isReplay());
+    }
+
     @Test public void bedwarsStillRequiresMatchEvidenceAndUpdatesTimersAfterStart() {
         GameStateManager manager = new GameStateManager();
         manager.acceptLocation(location("mini", GameType.BEDWARS, null, "BEDWARS_EIGHT_ONE"));

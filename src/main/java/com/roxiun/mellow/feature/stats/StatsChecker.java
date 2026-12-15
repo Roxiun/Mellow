@@ -10,6 +10,7 @@ import com.roxiun.mellow.api.hypixel.HypixelFeatures;
 import com.roxiun.mellow.stats.*;
 import com.roxiun.mellow.cache.PlayerCache;
 import com.roxiun.mellow.cache.ProfileFetchResult;
+import com.roxiun.mellow.cache.ProfileFetchContext;
 import com.roxiun.mellow.config.MellowOneConfig;
 import com.roxiun.mellow.core.async.AsyncExecutor;
 import com.roxiun.mellow.data.PlayerProfile;
@@ -94,36 +95,46 @@ public class StatsChecker {
         Map<String, LookupTracker.Attempt> tagAttempts = new java.util.LinkedHashMap<>();
         if (names == null) return scheduled;
         final long generation = fetchGeneration;
-        final long session = HypixelFeatures.getInstance().getGameSnapshot().getSessionId();
-        final StatsSelection selection = GameRegistry.detect(HypixelFeatures.getInstance().getGameSnapshot());
+        GameSnapshot snapshot = HypixelFeatures.getInstance().getGameSnapshot();
+        final long session = snapshot.getSessionId();
+        final StatsSelection selection = GameRegistry.detect(snapshot);
         if (selection == null) return scheduled;
         final StatScope scope = selection.game().scope();
         for (String name : names) {
-            UUID uuid = PlayerUtils.getTrustedTabUuid(name);
-            if (uuid == null || nickUtils.isNicked(name) || PlayerUtils.isNickedOrNpc(name)) continue;
+            UUID uuid = PlayerUtils.getTabUuid(name);
+            String lookupName = snapshot.isReplay() ? replayPlayerName(name, uuid) : name;
+            if (lookupName == null) continue;
+            if (!snapshot.isReplay() && (uuid == null || uuid.version() != 4 || nickUtils.isNicked(name))) continue;
             String key = name.toLowerCase(Locale.ROOT);
             scheduled.add(key);
             if (forceRefresh) {
-                playerCache.clearPlayerStats(name);
-                playerCache.clearPlayerTags(uuid.toString(), name);
-                if (Mellow.auroraWinstreakService != null) Mellow.auroraWinstreakService.clearPlayer(uuid.toString().replace("-", ""));
+                playerCache.clearPlayerStats(lookupName);
             }
-            if (matchProfiles.containsKey(key)) warmHiddenWinstreakCache(matchProfiles.get(key), scope);
-            PlayerProfile identity = PlayerProfile.identity(uuid.toString(), name);
-            if (shouldScanForInGameWarnings()) sendBlacklistAndTagAlerts(identity.withTags(matchTags.getOrDefault(name, TagReport.empty())), name, tagRequests.finished(key));
-            if (shouldDeferRemoteTagLookup()) {
-                LookupTracker.Attempt attempt = tagRequests.begin(key);
-                if (attempt != null) { tagLookups.put(name, identity); tagAttempts.put(name, attempt); }
+            // Never send synthetic replay UUIDs to tag providers or live match alerts.
+            if (!snapshot.isReplay()) {
+                if (forceRefresh) {
+                    playerCache.clearPlayerTags(uuid.toString(), name);
+                    if (Mellow.auroraWinstreakService != null) Mellow.auroraWinstreakService.clearPlayer(uuid.toString().replace("-", ""));
+                }
+                if (matchProfiles.containsKey(key)) warmHiddenWinstreakCache(matchProfiles.get(key), scope);
+                PlayerProfile identity = PlayerProfile.identity(uuid.toString(), name);
+                if (shouldScanForInGameWarnings()) sendBlacklistAndTagAlerts(identity.withTags(matchTags.getOrDefault(name, TagReport.empty())), name, tagRequests.finished(key));
+                if (shouldDeferRemoteTagLookup()) {
+                    LookupTracker.Attempt attempt = tagRequests.begin(key);
+                    if (attempt != null) { tagLookups.put(name, identity); tagAttempts.put(name, attempt); }
+                }
             }
             if (!config.tabStats && !config.printStats) {
                 continue;
             }
             LookupTracker.Attempt statsAttempt = statsLookups.begin(key);
             if (statsAttempt == null) continue;
-            statsUuids.add(uuid.toString());
+            if (!snapshot.isReplay()) statsUuids.add(uuid.toString());
             statsRequests.add(() -> {
                 try {
-                    ProfileFetchResult result = playerCache.getProfileForIdentity(name, uuid.toString(), false, selection);
+                    ProfileFetchResult result = snapshot.isReplay()
+                        ? playerCache.getSelectedProfileResult(lookupName, selection, ProfileFetchContext.NAME_ONLY, false)
+                        : playerCache.getProfileForIdentity(name, uuid.toString(), false, selection);
                     PlayerProfile profile = result.getProfile();
                     boolean hasStats = profile != null && hasStatsForScope(profile, scope);
                     // Tag formatting may load a skin: finish it on the profile worker, never the client thread.
@@ -133,7 +144,7 @@ public class StatsChecker {
                         if (!isCurrent(session, generation)) return;
                         statsLookups.finish(key, statsAttempt, hasStats || result.getFailureReason() == FetchFailureReason.MISSING_API_KEY);
                         if (!hasStats) {
-                            maybeReportLiveFetchFailure(name, result);
+                            maybeReportLiveFetchFailure(lookupName, result);
                             return;
                         }
                         matchProfiles.put(key, profile);
@@ -150,7 +161,7 @@ public class StatsChecker {
                 }
             });
         }
-        if (playerCache.getSelectedProvider() != null && playerCache.getSelectedProvider().supportsBatch()) {
+        if (!statsUuids.isEmpty() && playerCache.getSelectedProvider() != null && playerCache.getSelectedProvider().supportsBatch()) {
             AsyncExecutor.getInstance().profileIo(() -> {
                 try { playerCache.prefetchStats(statsUuids); }
                 finally { for (Runnable request : statsRequests) request.run(); }
@@ -190,6 +201,13 @@ public class StatsChecker {
             });
         });
         return scheduled;
+    }
+
+    // The viewer has a real UUID. Recorded players use v2 IDs and carry a reset in their tab key.
+    static String replayPlayerName(String tabName, UUID id) {
+        if (id == null || id.version() != 2 || tabName == null) return null;
+        String name = tabName.replaceAll("§[0-9a-fk-orA-FK-OR]", "");
+        return name.matches("[a-zA-Z0-9_]{1,16}") ? name : null;
     }
 
     private void updateTabRow(String name, PlayerProfile profile, StatScope scope) {

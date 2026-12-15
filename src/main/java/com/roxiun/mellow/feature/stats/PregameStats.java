@@ -174,7 +174,7 @@ public class PregameStats {
     }
 
     private void handlePlayer(String username, boolean sendStats, long session) {
-        ProfileFetchResult identityResult = playerCache.getIdentityResult(username, ProfileFetchContext.PREGAME);
+        ProfileFetchResult identityResult = playerCache.getIdentityResult(username, ProfileFetchContext.NAME_ONLY);
         PlayerProfile identity = identityResult.getProfile();
         if (identity == null) {
             inSession(session, () -> { alreadyLookedUp.remove(username.toLowerCase(Locale.ROOT)); });
