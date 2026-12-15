@@ -29,7 +29,7 @@ public class MellowOneConfig extends Config {
     public boolean autoUpdateCheck = true;
 
     @Info(
-        text = "Hypixel provider requires an API key from developer.hypixel.net. Configure it in API Keys > Hypixel. Other providers do not require a key.",
+        text = "Smart Keyless uses Abyss first and switches to Bordic when Abyss is rate limited. Only Hypixel Public API requires a key, set under API Keys > Hypixel.",
         type = InfoType.INFO,
         size = OptionSize.DUAL,
         category = "Stats",
@@ -38,13 +38,15 @@ public class MellowOneConfig extends Config {
     public static boolean ignoredHypixelApiInfo;
 
     @Dropdown(
-        description = "Hypixel provider requires an API key from developer.hypixel.net. Configure it in API Keys > Hypixel. Other providers do not require a key.",
+        description = "Smart Keyless uses Abyss first and switches to Bordic when Abyss is rate limited. Only Hypixel Public API requires a key, set under API Keys > Hypixel.",
         name = "Stats Provider",
-        options = { "Hypixel Public API", "Nadeshiko", "Abyss", "Bordic", "Bedlify" },
+        options = { "Hypixel Public API", "Nadeshiko", "Abyss", "Bordic", "Bedlify", "Smart Keyless" },
         category = "Stats",
         subcategory = "General"
     )
-    public int statsProvider = 2; // Abyss
+    public int statsProvider = 5; // Smart Keyless
+
+    public boolean smartKeylessMigrated;
 
     @Switch(
         name = "Auto /who",
@@ -2038,6 +2040,7 @@ public class MellowOneConfig extends Config {
 
     @Override
     public void load() {
+        smartKeylessMigrated = false;
         super.load();
         // Profile switches use load() too; migrate before the controls read dropdown indices.
         sanitizeDropdownIndexes();
@@ -2187,7 +2190,11 @@ public class MellowOneConfig extends Config {
             4
         );
         requestPopupPosition = clampIndex(requestPopupPosition, 3);
-        statsProvider = clampIndex(statsProvider, 5);
+        statsProvider = clampIndex(statsProvider, 6);
+        if (!smartKeylessMigrated) {
+            if (statsProvider == 2 || statsProvider == 3) statsProvider = 5;
+            smartKeylessMigrated = true;
+        }
         inGameBlacklistWarningDestination = clampIndex(
             inGameBlacklistWarningDestination,
             3

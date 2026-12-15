@@ -23,6 +23,8 @@ public final class ClientSmokeTest implements ClientModInitializer {
     private void verify() {
         try {
             if (Mellow.config == null) throw new AssertionError("Mellow not initialized");
+            if (FabricLoader.getInstance().isModLoaded("polynametag"))
+                verifyNametags();
             var orderProperty = Mellow.config.getProperty("bedwarsStatOrder");
             String[] savedOrder = Mellow.config.bedwarsStatOrder;
             try {
@@ -43,8 +45,6 @@ public final class ClientSmokeTest implements ClientModInitializer {
                 "net.minecraft.client.gui.GuiChat"
             };
             for (String name : classes) Class.forName(name);
-            if (FabricLoader.getInstance().isModLoaded("polynametag"))
-                verifyNametags();
             Packet<?> source = new S02PacketChat(new ChatComponentText("Mellow replay smoke test"));
             ReplayPacketFrame frame = ReplayPacketCodec.encode(42, source);
             if (!frame.getClassName().equals("net.minecraft.network.play.server.S02PacketChat"))
@@ -107,22 +107,36 @@ public final class ClientSmokeTest implements ClientModInitializer {
         }
     }
 
-    private void verifyNametags() {
+    private int polyBackground() throws ReflectiveOperationException {
+        var renderer = org.polyfrost.polynametag.client.NametagRenderer.class;
+        try {
+            return (int) renderer.getMethod("backgroundColor", int.class).invoke(null, 0x40000000);
+        } catch (NoSuchMethodException legacyMethodAbsent) {
+            var resolve = renderer.getMethod("resolve", int.class, boolean.class, int.class,
+                boolean.class, float.class, float.class, float.class);
+            var style = resolve.invoke(null, -1, false, 0x40000000, false, 0f, 0f, 40f);
+            return (int) style.getClass().getMethod("getBackgroundColor").invoke(style);
+        }
+    }
+
+    private void verifyNametags() throws ReflectiveOperationException {
         var config = Mellow.config;
         boolean backgrounds = config.coloredNametagBackgrounds;
         boolean compatibility = config.coloredNametagAffectPolyNametag;
         try {
             config.coloredNametagBackgrounds = true;
             config.coloredNametagAffectPolyNametag = false;
-            int original = org.polyfrost.polynametag.client.NametagRenderer.backgroundColor(0x40000000);
+            int original = polyBackground();
             com.roxiun.mellow.util.nametag.NametagRenderContext.setColor(
                 new com.roxiun.mellow.util.RgbaColor(18, 52, 86, 255));
+            if (polyBackground() != original)
+                throw new AssertionError("Disabled PolyNametag integration changed the background");
             config.coloredNametagAffectPolyNametag = true;
-            int changed = org.polyfrost.polynametag.client.NametagRenderer.backgroundColor(0x40000000);
+            int changed = polyBackground();
             if (changed != ((original & 0xff000000) | 0x123456))
                 throw new AssertionError("PolyNametag lost team color or original opacity");
             com.roxiun.mellow.util.nametag.NametagRenderContext.clear();
-            if (org.polyfrost.polynametag.client.NametagRenderer.backgroundColor(0x40000000) != original)
+            if (polyBackground() != original)
                 throw new AssertionError("Nametag state leaked to unrelated labels");
         } finally {
             com.roxiun.mellow.util.nametag.NametagRenderContext.clear();

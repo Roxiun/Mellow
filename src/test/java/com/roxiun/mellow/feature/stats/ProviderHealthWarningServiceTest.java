@@ -16,7 +16,7 @@ public class ProviderHealthWarningServiceTest {
         String abyssWarning = ProviderHealthWarningService.getWarningMessage(2, "");
 
         assertTrue(nadeshikoWarning.contains("Nadeshiko is deprecated"));
-        assertTrue(nadeshikoWarning.contains("Bordic"));
+        assertTrue(nadeshikoWarning.contains("Smart Keyless"));
         assertTrue(nadeshikoWarning.contains("Hypixel Public API"));
         assertNull(abyssWarning);
     }
@@ -30,7 +30,7 @@ public class ProviderHealthWarningServiceTest {
         );
         assertTrue(
             ProviderHealthWarningService.getWarningMessage(0, "   ").contains(
-                "Bordic"
+                "Smart Keyless"
             )
         );
     }
@@ -39,5 +39,6 @@ public class ProviderHealthWarningServiceTest {
     public void doesNotWarnForConfiguredHypixelOrBordic() {
         assertNull(ProviderHealthWarningService.getWarningMessage(0, "api-key"));
         assertNull(ProviderHealthWarningService.getWarningMessage(3, ""));
+        assertNull(ProviderHealthWarningService.getWarningMessage(5, ""));
     }
 }

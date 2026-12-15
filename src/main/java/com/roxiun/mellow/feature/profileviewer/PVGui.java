@@ -795,6 +795,8 @@ public class PVGui extends GuiScreen {
                 return "Abyss";
             case BORDIC:
                 return "Bordic";
+            case SMART_KEYLESS:
+                return "Smart Keyless";
             case BEDLIFY:
                 return "Bedlify";
             default:

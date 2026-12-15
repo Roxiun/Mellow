@@ -70,14 +70,14 @@ public final class ProviderHealthWarningService {
 
     static String getWarningMessage(int statsProvider, String hypixelApiKey) {
         if (statsProvider == 1) {
-            return "§eNadeshiko is deprecated. Switch your Stats Provider to §bBordic§e for keyless stats, or use §bHypixel Public API§e and add a key in §bAPI Keys > Hypixel§e.";
+            return "§eNadeshiko is deprecated. Switch your Stats Provider to §bSmart Keyless§e, or use §bHypixel Public API§e and add a key in §bAPI Keys > Hypixel§e.";
         }
 
         if (
             statsProvider == 0 &&
             (hypixelApiKey == null || hypixelApiKey.trim().isEmpty())
         ) {
-            return "§eHypixel Public API is selected but no API key is set. Switch to §bBordic§e for keyless stats, or add a key in §bAPI Keys > Hypixel§e.";
+            return "§eHypixel Public API is selected but no API key is set. Switch to §bSmart Keyless§e, or add a key in §bAPI Keys > Hypixel§e.";
         }
 
         return null;

@@ -84,6 +84,10 @@ public class GameSnapshot {
         return phase == GamePhase.LOBBY;
     }
 
+    public boolean isReplay() {
+        return phase == GamePhase.REPLAY;
+    }
+
     public boolean isPregame() {
         return phase == GamePhase.PREGAME;
     }

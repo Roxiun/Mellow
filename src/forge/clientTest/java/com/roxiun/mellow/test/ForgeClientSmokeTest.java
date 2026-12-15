@@ -62,6 +62,17 @@ public final class ForgeClientSmokeTest {
             require(!config.optionNames.containsKey("seraph") && !config.optionNames.containsKey("seraphKey")
                 && !config.optionNames.containsKey("nametagClientIconPosition"), "Retired controls still visible");
 
+            for (int provider : new int[] {2, 3}) {
+                config.smartKeylessMigrated = false;
+                config.statsProvider = provider;
+                config.save();
+                config.load();
+                require(config.statsProvider == 5, "Legacy provider did not migrate");
+                config.statsProvider = provider;
+                config.save();
+                config.load();
+                require(config.statsProvider == provider, "Manual provider choice was overwritten");
+            }
             config.statsProvider = 4; // Bedlify must survive a profile load.
             config.pingProvider = 3; // Retired Seraph must become None.
             config.customStat1 = 14;

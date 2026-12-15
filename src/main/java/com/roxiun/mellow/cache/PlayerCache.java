@@ -11,6 +11,7 @@ import com.roxiun.mellow.api.xadia.XadiaApi;
 import com.roxiun.mellow.Mellow;
 import com.roxiun.mellow.api.mojang.MojangApi;
 import com.roxiun.mellow.api.hypixel.provider.ProviderManager;
+import com.roxiun.mellow.api.hypixel.provider.model.ProviderId;
 import com.roxiun.mellow.api.hypixel.provider.StatsProvider;
 import com.roxiun.mellow.api.model.FetchFailureReason;
 import com.roxiun.mellow.api.model.ProviderResult;
@@ -284,7 +285,7 @@ public class PlayerCache {
                 "§e" +
                 providerName +
                 " is selected but no API key is configured. " +
-                "Add a key in §bAPI Keys > Hypixel§e or switch your Stats Provider to §bBordic§e for keyless stats."
+                "Add a key in §bAPI Keys > Hypixel§e or switch your Stats Provider to §bSmart Keyless§e."
             )
         );
     }
@@ -398,7 +399,7 @@ public class PlayerCache {
         }
 
         if (
-            context != ProfileFetchContext.PREGAME &&
+            context != ProfileFetchContext.NAME_ONLY &&
             PlayerUtils.hasTrustedTabUuid(playerName)
         ) {
             String uuid = PlayerUtils.getUUIDFromPlayerName(playerName);
@@ -452,7 +453,7 @@ public class PlayerCache {
     private ProviderResult<JsonObject> parseResponse(StatsProvider provider, ProviderResult<String> response) {
         if (response == null) return ProviderResult.failure(FetchFailureReason.NO_PLAYER_DATA, "Provider omitted player");
         if (!response.isSuccess()) {
-            if (response.getFailureReason() == FetchFailureReason.RATE_LIMITED)
+            if (response.getFailureReason() == FetchFailureReason.RATE_LIMITED && provider.getProviderId() != ProviderId.SMART_KEYLESS)
                 providerCooldown.put(provider.getProviderId().name(), System.currentTimeMillis() + 30_000L);
             return ProviderResult.failure(response.getFailureReason(), response.getError());
         }

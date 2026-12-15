@@ -22,13 +22,16 @@ public class MellowOneConfig extends Config {
     public boolean autoUpdateCheck = true;
 
     @Dropdown(
-        description = "Hypixel provider requires an API key from developer.hypixel.net. Configure it in API Keys > Hypixel. Other providers do not require a key.",
+        description = "Smart Keyless uses Abyss first and switches to Bordic when Abyss is rate limited. Only Hypixel Public API requires a key, set under API Keys > Hypixel.",
         title = "Stats Provider",
-        options = { "Hypixel Public API", "Nadeshiko", "Abyss", "Bordic", "Bedlify" },
+        options = { "Hypixel Public API", "Nadeshiko", "Abyss", "Bordic", "Bedlify", "Smart Keyless" },
         category = "Stats",
         subcategory = "General"
     )
-    public int statsProvider = 2; // Abyss
+    public int statsProvider = 5; // Smart Keyless
+
+    @Include
+    public boolean smartKeylessMigrated;
 
     @Switch(title = "Auto /who", category = "Stats", subcategory = "General")
     public boolean autoWho = false;
@@ -743,8 +746,15 @@ public class MellowOneConfig extends Config {
     protected void initialize(boolean byConfigManager) {
         // OneConfig rebuilds the tree when switching profiles. Reattach rules to the new properties.
         if (tree != null) return;
+        smartKeylessMigrated = false;
         super.initialize(byConfigManager);
-        if (ConfigValidation.sanitize(this)) save();
+        boolean changed = ConfigValidation.sanitize(this);
+        if (!smartKeylessMigrated) {
+            if (statsProvider == 2 || statsProvider == 3) statsProvider = 5;
+            smartKeylessMigrated = true;
+            changed = true;
+        }
+        if (changed) save();
         configureDependencies();
     }
 
