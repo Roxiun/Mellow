@@ -1,430 +1,280 @@
 package com.roxiun.mellow.feature.stats;
 
-import com.roxiun.mellow.stats.GameRegistry;
-import com.roxiun.mellow.util.formatting.FormattingUtils;
-import com.roxiun.mellow.feature.tags.TagPolicy;
-import com.roxiun.mellow.stats.bedwars.BedwarsPlayer;
-import com.roxiun.mellow.api.hypixel.HypixelFeatures;
+import com.roxiun.mellow.api.FetchFailureReason;
 import com.roxiun.mellow.cache.PlayerCache;
-import com.roxiun.mellow.cache.ProfileFetchContext;
+import com.roxiun.mellow.cache.PlayerProfile;
 import com.roxiun.mellow.cache.ProfileFetchResult;
 import com.roxiun.mellow.config.MellowOneConfig;
-import com.roxiun.mellow.core.async.AsyncExecutor;
-import com.roxiun.mellow.core.async.MainThreadDispatcher;
-import com.roxiun.mellow.data.PlayerProfile;
-import com.roxiun.mellow.feature.alerts.AlertSoundGate;
+import com.roxiun.mellow.feature.tags.TagPolicy;
 import com.roxiun.mellow.gamestate.GameSnapshot;
+import com.roxiun.mellow.gamestate.HypixelFeatures;
 import com.roxiun.mellow.gamestate.PartyState;
+import com.roxiun.mellow.lists.PlayerListEntry;
+import com.roxiun.mellow.lists.PlayerListStore;
+import com.roxiun.mellow.net.AsyncExecutor;
+import com.roxiun.mellow.net.MainThreadDispatcher;
+import com.roxiun.mellow.stats.BedwarsPlayer;
+import com.roxiun.mellow.stats.GameRegistry;
+import com.roxiun.mellow.stats.StatScope;
+import com.roxiun.mellow.stats.StatsSelection;
+import com.roxiun.mellow.util.AlertSoundGate;
 import com.roxiun.mellow.util.ChatUtils;
+import com.roxiun.mellow.util.FormattingUtils;
+import com.roxiun.mellow.util.PlayerUtils;
 import com.roxiun.mellow.util.UUIDUtils;
-import com.roxiun.mellow.util.annoylist.AnnoylistManager;
-import com.roxiun.mellow.util.annoylist.AnnoylistedPlayer;
-import com.roxiun.mellow.util.blacklist.BlacklistManager;
-import com.roxiun.mellow.util.blacklist.BlacklistedPlayer;
-import com.roxiun.mellow.util.player.PlayerUtils;
-import com.roxiun.mellow.util.tagignore.TagIgnoreManager;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
-import net.minecraft.client.Minecraft;
 import net.hypixel.data.type.GameType;
+import net.minecraft.client.Minecraft;
 //? if ornithe {
 import com.roxiun.mellow.platform.event.ClientChatReceivedEvent;
 //?} else {
 /*import net.minecraftforge.client.event.ClientChatReceivedEvent;
 *///?}
 
-public class PregameStats {
-
-    private final Minecraft mc = Minecraft.getMinecraft();
-    private final PlayerCache playerCache;
-    private final MellowOneConfig config;
-    private final BlacklistManager blacklistManager;
-    private final AnnoylistManager annoylistManager;
-    private final TagIgnoreManager tagIgnoreManager;
-
-    private final Set<String> alreadyLookedUp = ConcurrentHashMap.newKeySet();
-    private final Set<String> alertedSources = ConcurrentHashMap.newKeySet();
-    private final AlertSoundGate pregameAlertSoundGate = new AlertSoundGate();
-    private boolean autoLeaveTriggeredThisPregame;
+/** Looks up stats and blacklist/tag warnings for chatters in BedWars pregame or lobby mentions. */
+public final class PregameStats {
 
     private static final Pattern BEDWARS_CHAT_PATTERN = Pattern.compile(
         "^(?:\\[.*?\\]\\s*)*(\\w{3,16})(?::| ») (.*)$"
     );
+
+    private final Minecraft mc = Minecraft.getMinecraft();
+    private final PlayerCache playerCache;
+    private final MellowOneConfig config;
+    private final PlayerListStore blacklistStore;
+    private final PlayerListStore annoylistStore;
+    private final PlayerListStore tagIgnoreStore;
+
+    private final Set<String> alreadyLookedUp = ConcurrentHashMap.newKeySet();
+    private final Set<String> alertedSources = ConcurrentHashMap.newKeySet();
+    private final AlertSoundGate alertSoundGate = new AlertSoundGate();
+    private boolean autoLeaveTriggeredThisPregame;
+    private String cachedSelfName;
+    private Pattern cachedMentionPattern;
+
     public PregameStats(
         PlayerCache playerCache,
         MellowOneConfig config,
-        BlacklistManager blacklistManager,
-        AnnoylistManager annoylistManager,
-        TagIgnoreManager tagIgnoreManager
+        PlayerListStore blacklistStore,
+        PlayerListStore annoylistStore,
+        PlayerListStore tagIgnoreStore
     ) {
         this.playerCache = playerCache;
         this.config = config;
-        this.blacklistManager = blacklistManager;
-        this.annoylistManager = annoylistManager;
-        this.tagIgnoreManager = tagIgnoreManager;
+        this.blacklistStore = blacklistStore;
+        this.annoylistStore = annoylistStore;
+        this.tagIgnoreStore = tagIgnoreStore;
     }
 
     public void onWorldChange() {
         alreadyLookedUp.clear();
         alertedSources.clear();
-        pregameAlertSoundGate.reset();
+        alertSoundGate.reset();
         autoLeaveTriggeredThisPregame = false;
     }
 
     public void onChat(ClientChatReceivedEvent event) {
-        if (!config.pregameStats && !config.mentionLobbyStats) {
+        if ((!config.pregameStats && !config.mentionLobbyStats) || mc.thePlayer == null) {
             return;
         }
-
         GameSnapshot snapshot = HypixelFeatures.getInstance().getGameSnapshot();
-        boolean inPregameLobby = snapshot.isInBedwarsSession() && snapshot.isPregame();
-        boolean inBedwarsLobby = isInBedwarsLobby(snapshot);
-
-        boolean pregameTriggerEnabled = config.pregameStats && inPregameLobby;
-        boolean mentionTriggerEnabled = config.mentionLobbyStats && inBedwarsLobby;
-
-        if (!pregameTriggerEnabled && !mentionTriggerEnabled) {
+        boolean pregameTrigger = config.pregameStats && snapshot.isInBedwarsSession() && snapshot.isPregame();
+        boolean mentionTrigger = config.mentionLobbyStats && isInBedwarsLobby(snapshot);
+        if (!pregameTrigger && !mentionTrigger) {
             return;
         }
 
-        String raw = event.message.getUnformattedText();
-        String formatted = event.message.getFormattedText();
-        String message = raw.replaceAll("§.", "").trim();
-
-        ParsedChatMessage parsedMessage = parseChatMessage(message);
-        if (parsedMessage == null) {
+        String message = ChatUtils.stripFormatting(event.message.getUnformattedText()).trim();
+        ParsedChatMessage parsed = parseChatMessage(message);
+        if (parsed == null) {
             return;
         }
-
-        String username = parsedMessage.sender;
-        if (username.equalsIgnoreCase(mc.thePlayer.getName())) {
+        String username = parsed.sender;
+        String selfName = mc.thePlayer.getName();
+        if (selfName != null && username.equalsIgnoreCase(selfName)) {
             return;
         }
-
-        boolean isMention = mentionTriggerEnabled &&
-        containsSelfMention(parsedMessage.content);
-        boolean shouldLookup = pregameTriggerEnabled || isMention;
-        if (!shouldLookup) {
+        if (!pregameTrigger && !containsSelfMention(parsed.content, selfName)) {
             return;
         }
-
         if (isPartyMemberByName(username)) {
             return;
         }
-
-        if (hasObfuscatedSender(formatted)) {
-            alreadyLookedUp.add(username.toLowerCase(Locale.ROOT));
+        String normalizedUser = username.toLowerCase(Locale.ROOT);
+        if (hasObfuscatedSender(event.message.getFormattedText())) {
+            alreadyLookedUp.add(normalizedUser);
             return;
         }
-
-        if (!alreadyLookedUp.add(username.toLowerCase())) {
+        if (!alreadyLookedUp.add(normalizedUser)) {
             return;
         }
 
         long session = snapshot.getSessionId();
-        AsyncExecutor.getInstance().profileIo(() -> handlePlayer(username, true, session));
+        AsyncExecutor.getInstance().profileIo(() -> handlePlayer(username, normalizedUser, session));
     }
 
     static ParsedChatMessage parseChatMessage(String message) {
-        // Hypixel command help resembles an unranked player's chat message.
-        if (message.startsWith("Usage: /")) return null;
-        Matcher chatMatch = BEDWARS_CHAT_PATTERN.matcher(message);
-        if (chatMatch.find()) {
-            return new ParsedChatMessage(chatMatch.group(1), chatMatch.group(2));
+        if (message == null || message.startsWith("Usage: /")) {
+            return null;
         }
-        // Ignore non-chat/system lines (for example "/pl" output) to avoid
-        // false mention-trigger lookups.
-        return null;
+        Matcher matcher = BEDWARS_CHAT_PATTERN.matcher(message);
+        return matcher.find() ? new ParsedChatMessage(matcher.group(1), matcher.group(2)) : null;
     }
 
-    private boolean containsSelfMention(String content) {
-        if (mc.thePlayer == null || content == null || content.isEmpty()) {
+    private boolean containsSelfMention(String content, String selfName) {
+        if (content == null || content.isEmpty() || selfName == null || selfName.isEmpty()) {
             return false;
         }
-
-        String selfName = mc.thePlayer.getName();
-        if (selfName == null || selfName.isEmpty()) {
-            return false;
+        if (!selfName.equals(cachedSelfName)) {
+            cachedSelfName = selfName;
+            cachedMentionPattern = Pattern.compile(
+                "(?i)(^|[^A-Za-z0-9_])" + Pattern.quote(selfName) + "($|[^A-Za-z0-9_])"
+            );
         }
-
-        String mentionPattern =
-            "(?i)(^|[^A-Za-z0-9_])" +
-            Pattern.quote(selfName) +
-            "($|[^A-Za-z0-9_])";
-        return Pattern.compile(mentionPattern).matcher(content).find();
+        return cachedMentionPattern.matcher(content).find();
     }
 
-    private boolean isInBedwarsLobby(GameSnapshot snapshot) {
+    private static boolean isInBedwarsLobby(GameSnapshot snapshot) {
         if (snapshot == null || !snapshot.isOnHypixel() || !snapshot.isLobby()) {
             return false;
         }
-
-        if (snapshot.getGameType() == GameType.BEDWARS) {
-            return true;
-        }
-
-        return snapshot
-            .getScoreboardTitle()
-            .toLowerCase(Locale.ROOT)
-            .contains("bed wars");
+        return snapshot.getGameType() == GameType.BEDWARS
+            || snapshot.getScoreboardTitle().toLowerCase(Locale.ROOT).contains("bed wars");
     }
 
-    private void handlePlayer(String username, boolean sendStats, long session) {
-        ProfileFetchResult identityResult = playerCache.getIdentityResult(username, ProfileFetchContext.NAME_ONLY);
+    private void handlePlayer(String username, String normalizedUser, long session) {
+        ProfileFetchResult identityResult = playerCache.getIdentityResult(username, false);
         PlayerProfile identity = identityResult.getProfile();
         if (identity == null) {
-            inSession(session, () -> { alreadyLookedUp.remove(username.toLowerCase(Locale.ROOT)); });
+            inSession(session, () -> alreadyLookedUp.remove(normalizedUser));
             return;
         }
-        inSession(session, () -> publishProfile(username, identityResult, false, session));
+        inSession(session, () -> publishProfile(username, normalizedUser, identityResult, false));
         if (config.printBlacklistTags && TagPolicy.anyEnabled(config)) {
             AsyncExecutor.getInstance().supplementalIo(() -> {
                 PlayerProfile tagged = playerCache.enrichProfileWithTags(identity);
-                inSession(session, () -> publishProfile(username, ProfileFetchResult.success(tagged, null), false, session));
+                inSession(session, () -> publishProfile(username, normalizedUser, ProfileFetchResult.success(tagged, null), false));
             });
         }
-        ProfileFetchResult result = playerCache.getProfileForIdentity(username, identity.getUuid(), false, com.roxiun.mellow.stats.StatsSelection.overall(com.roxiun.mellow.stats.StatScope.BEDWARS));
-        inSession(session, () -> publishProfile(username, result, sendStats, session));
+        ProfileFetchResult result = playerCache.getProfileForIdentity(
+            username, identity.getUuid(), false, StatsSelection.overall(StatScope.BEDWARS)
+        );
+        inSession(session, () -> publishProfile(username, normalizedUser, result, true));
     }
 
-    private void publishProfile(String username, ProfileFetchResult result, boolean sendStats, long session) {
+    private void publishProfile(String username, String normalizedUser, ProfileFetchResult result, boolean sendStats) {
         PlayerProfile profile = result.getProfile();
-        BedwarsPlayer player = profile == null
-            ? null
-            : profile.getStats(GameRegistry.BEDWARS);
+        BedwarsPlayer player = profile == null ? null : profile.getStats(GameRegistry.BEDWARS);
 
         if (sendStats && player == null) {
-            alreadyLookedUp.remove(username.toLowerCase(Locale.ROOT));
-            if (shouldSuppressFailureMessage(result)) {
-                return;
-            }
-            if (sendStats && config.showAutomaticStatsErrors) {
-                inSession(session, () ->
-                    ChatUtils.sendMessage(
-                        "§cFailed to fetch stats for: §r" +
-                            username +
-                            "§c (" +
-                            StatsFetchFailureFormatter.describe(result) +
-                            ")"
-                    )
-                );
-            }
-            if (profile == null) {
-                return;
+            alreadyLookedUp.remove(normalizedUser);
+            if (result.getFailureReason() != FetchFailureReason.UUID_UNAVAILABLE && config.showAutomaticStatsErrors) {
+                ChatUtils.sendMessage("§cFailed to fetch stats for: §r" + username
+                    + "§c (" + StatsFetchFailureFormatter.describe(result) + ")");
             }
         }
-
-        if (config.showAutomaticStatsErrors) for (java.util.Map.Entry<String, String> failure : profile.getTags().getFailures().entrySet()) {
-            if (alertedSources.add("error:" + failure.getKey()))
-                ChatUtils.sendMessage("§e" + failure.getKey() + " tags unavailable: " + failure.getValue());
-        }
-        UUID uuid = UUIDUtils.fromString(profile.getUuid());
-        if (isPartyMember(uuid)) {
+        if (profile == null) {
             return;
         }
 
-        boolean blacklisted = blacklistManager.isBlacklisted(uuid) && alertedSources.add(uuid + ":local");
-        boolean annoylisted =
-            annoylistManager != null && annoylistManager.isAnnoylisted(uuid) && alertedSources.add(uuid + ":annoy");
-        boolean tagsIgnored =
-            tagIgnoreManager != null && tagIgnoreManager.isTagIgnored(uuid);
-        java.util.Map<String, String> tagWarnings = TagPolicy.warnings(
-            profile.getTags(), config.printBlacklistTags, tagsIgnored);
+        if (config.showAutomaticStatsErrors) {
+            for (Map.Entry<String, String> failure : profile.getTags().getFailures().entrySet()) {
+                if (alertedSources.add("error:" + failure.getKey())) {
+                    ChatUtils.sendMessage("§e" + failure.getKey() + " tags unavailable: " + failure.getValue());
+                }
+            }
+        }
+        UUID uuid = UUIDUtils.tryFromString(profile.getUuid());
+        if (uuid == null || isPartyMember(uuid)) {
+            return;
+        }
+
+        PlayerListEntry local = blacklistStore.get(uuid);
+        boolean blacklisted = local != null && alertedSources.add(uuid + ":local");
+        PlayerListEntry annoy = annoylistStore == null ? null : annoylistStore.get(uuid);
+        boolean annoylisted = annoy != null && alertedSources.add(uuid + ":annoy");
+        boolean tagsIgnored = tagIgnoreStore != null && tagIgnoreStore.contains(uuid);
+        Map<String, String> tagWarnings = TagPolicy.warnings(profile.getTags(), config.printBlacklistTags, tagsIgnored);
         tagWarnings.entrySet().removeIf(entry -> !alertedSources.add(uuid + ":" + entry.getKey()));
-        if (blacklisted || annoylisted) {
-            BlacklistedPlayer blacklistedPlayer = blacklisted
-                ? blacklistManager.getBlacklistedPlayer(uuid)
-                : null;
-            AnnoylistedPlayer annoylistedPlayer = annoylisted
-                ? annoylistManager.getAnnoylistedPlayer(uuid)
-                : null;
-            String blacklistReasonSuffix = formatBlacklistReasonSuffix(
-                blacklistedPlayer == null ? null : blacklistedPlayer.getReason()
-            );
-            String annoyReason = normalizeReason(
-                annoylistedPlayer == null ? null : annoylistedPlayer.getReason()
-            );
 
-            inSession(session, () -> {
-                if (blacklisted) {
-                    ChatUtils.sendMessage(
-                        "§6" +
-                        username +
-                        " §cis on your blacklist" +
-                        blacklistReasonSuffix
-                    );
-                    maybeAutoLeavePregameForBlacklistedChat(username);
-                }
-                if (annoylisted) {
-                    ChatUtils.sendMessage(
-                        "§6" +
-                        username +
-                        " §3is on your annoy list: " +
-                        annoyReason
-                    );
-                }
-            });
+        if (blacklisted) {
+            String clean = PlayerListEntry.cleanDisplayReason(local.getReason());
+            ChatUtils.sendMessage("§6" + username + " §cis on your blacklist" + (clean.isEmpty() ? "" : ": " + clean));
+            maybeAutoLeave(username);
         }
-
+        if (annoylisted) {
+            String reason = annoy.getReason();
+            ChatUtils.sendMessage("§6" + username + " §3is on your annoy list: "
+                + (reason == null || reason.trim().isEmpty() ? "(none)" : reason));
+        }
         if (sendStats && player != null) {
-            String stats =
-                player.getStars() +
-                " §r" +
-                player.getFormattedNameWithRank() +
-                " §7|§r FKDR: " +
-                player.getFkdrColor() +
-                player.getFormattedFkdr();
-            inSession(session, () -> ChatUtils.sendMessage(stats));
+            ChatUtils.sendMessage(player.getStars() + " §r" + player.getFormattedNameWithRank()
+                + " §7|§r FKDR: " + player.getFkdrColor() + player.getFormattedFkdr());
         }
-
-        for (java.util.Map.Entry<String, String> source : tagWarnings.entrySet()) {
-            inSession(session, () -> ChatUtils.sendMessage("§c" + username + " is tagged on " + FormattingUtils.formatTagSource(source.getKey(), false) + "§c for: " + source.getValue()));
+        for (Map.Entry<String, String> source : tagWarnings.entrySet()) {
+            ChatUtils.sendMessage("§c" + username + " is tagged on "
+                + FormattingUtils.formatTagSource(source.getKey(), false) + "§c for: " + source.getValue());
         }
-        if (blacklisted || annoylisted || !tagWarnings.isEmpty())
-            inSession(session, () -> pregameAlertSoundGate.tryPlayPling(mc, 1.0F, 1.0F));
+        if (blacklisted || annoylisted || !tagWarnings.isEmpty()) {
+            alertSoundGate.tryPlayPling(mc, 1.0F, 1.0F);
+        }
     }
 
-    private boolean hasObfuscatedSender(String formattedMessage) {
-        if (formattedMessage == null || formattedMessage.isEmpty()) {
-            return false;
-        }
-
-        int delimiterIndex = formattedMessage.indexOf(": ");
-        if (delimiterIndex < 0) {
-            delimiterIndex = formattedMessage.indexOf(" » ");
-        }
-        if (delimiterIndex < 0) {
-            return false;
-        }
-
-        String senderSection = formattedMessage.substring(0, delimiterIndex);
-        return senderSection.toLowerCase(Locale.ROOT).contains("§k");
-    }
-
-    private boolean shouldSuppressFailureMessage(ProfileFetchResult result) {
-        return result != null &&
-        result.getFailureReason() ==
-        com.roxiun.mellow.api.model.FetchFailureReason.UUID_UNAVAILABLE;
+    private static boolean hasObfuscatedSender(String formatted) {
+        if (formatted == null || formatted.isEmpty()) return false;
+        int idx = formatted.indexOf(": ");
+        if (idx < 0) idx = formatted.indexOf(" » ");
+        return idx > 0 && PlayerUtils.hasObfuscatedFormatting(formatted.substring(0, idx));
     }
 
     private boolean isPartyMemberByName(String username) {
-        if (username == null || username.isEmpty()) {
-            return false;
-        }
-
-        String compactUuid = PlayerUtils.getUUIDFromPlayerName(username);
-        if (compactUuid == null || compactUuid.isEmpty()) {
-            return false;
-        }
-
-        try {
-            return isPartyMember(UUIDUtils.fromString(compactUuid));
-        } catch (IllegalArgumentException ignored) {
-            return false;
-        }
+        UUID uuid = PlayerUtils.getTabUuid(username);
+        return uuid != null && isPartyMember(uuid);
     }
 
-    private String formatBlacklistReasonSuffix(String reason) {
-        if (reason == null) {
-            return "";
-        }
-        String trimmed = reason.trim();
-        if (
-            trimmed.isEmpty() ||
-            "(none)".equalsIgnoreCase(trimmed) ||
-            BlacklistManager.isExternalFileImportReason(trimmed)
-        ) {
-            return "";
-        }
-        return ": " + trimmed;
+    private static boolean isPartyMember(UUID uuid) {
+        PartyState party = HypixelFeatures.getInstance().getPartyState();
+        return party != null && party.isInParty() && party.getMembers().containsKey(uuid);
     }
 
-    private String normalizeReason(String reason) {
-        if (reason == null || reason.trim().isEmpty()) {
-            return "(none)";
-        }
-        return reason;
-    }
-
-    private boolean isPartyMember(UUID uuid) {
-        if (uuid == null) {
-            return false;
-        }
-
-        PartyState partyState = HypixelFeatures.getInstance().getPartyState();
-        return (
-            partyState != null &&
-            partyState.isInParty() &&
-            partyState.getMembers().containsKey(uuid)
-        );
-    }
-
-    private void maybeAutoLeavePregameForBlacklistedChat(String username) {
+    private void maybeAutoLeave(String username) {
         if (!config.pregameStats || !config.autoLeaveBlacklistedPregameChat || autoLeaveTriggeredThisPregame) {
             return;
         }
-
         GameSnapshot snapshot = HypixelFeatures.getInstance().getGameSnapshot();
-        if (
-            snapshot == null ||
-            !snapshot.isOnHypixel() ||
-            snapshot.getGameType() != GameType.BEDWARS ||
-            !snapshot.isPregame()
-        ) {
+        if (snapshot == null || !snapshot.isOnHypixel() || snapshot.getGameType() != GameType.BEDWARS || !snapshot.isPregame()) {
             return;
         }
-
-        int secondsUntilStart = snapshot.getCountdownSeconds(System.currentTimeMillis());
-        if (secondsUntilStart <= 2) {
+        int seconds = snapshot.getCountdownSeconds(System.currentTimeMillis());
+        if (seconds <= 2) {
             return;
         }
-
         autoLeaveTriggeredThisPregame = true;
-
-        ChatUtils.sendMessage(
-            "§eBlacklisted chatter detected (" +
-            username +
-            ") with §f" +
-            secondsUntilStart +
-            "§es until start. Leaving pregame."
-        );
-
+        ChatUtils.sendMessage("§eBlacklisted chatter detected (" + username + ") with §f" + seconds + "§es until start. Leaving pregame.");
         if (mc.thePlayer != null) {
-            mc.thePlayer.sendChatMessage(getAutoLeaveCommand());
+            String cmd = config.autoLeaveBlacklistedPregameCommand == null ? "" : config.autoLeaveBlacklistedPregameCommand.trim();
+            if (cmd.isEmpty()) cmd = "/lobby";
+            else if (!cmd.startsWith("/")) cmd = "/" + cmd;
+            mc.thePlayer.sendChatMessage(cmd);
         }
     }
 
-    private String getAutoLeaveCommand() {
-        String configured = config.autoLeaveBlacklistedPregameCommand;
-        if (configured == null) {
-            return "/lobby";
-        }
-
-        String command = configured.trim();
-        if (command.isEmpty()) {
-            return "/lobby";
-        }
-
-        if (!command.startsWith("/")) {
-            return "/" + command;
-        }
-
-        return command;
-    }
-
-    private void inSession(long session, Runnable action) {
+    private static void inSession(long session, Runnable action) {
         MainThreadDispatcher.run(() -> {
             GameSnapshot current = HypixelFeatures.getInstance().getGameSnapshot();
-            if (current.isOnHypixel() && current.getSessionId() == session && !current.isInBedwarsMatch()) action.run();
+            if (current.isOnHypixel() && current.getSessionId() == session && !current.isInBedwarsMatch()) {
+                action.run();
+            }
         });
     }
 
-    static class ParsedChatMessage {
-
+    static final class ParsedChatMessage {
         final String sender;
         final String content;
 

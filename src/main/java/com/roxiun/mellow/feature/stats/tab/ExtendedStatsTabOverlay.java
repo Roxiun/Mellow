@@ -1,22 +1,31 @@
 package com.roxiun.mellow.feature.stats.tab;
 
-import com.roxiun.mellow.feature.tags.TagPolicy;
-import com.roxiun.mellow.api.tags.PlayerTag;
 import com.google.common.collect.ComparisonChain;
 import com.google.common.collect.Ordering;
 import com.mojang.authlib.GameProfile;
 import com.roxiun.mellow.Mellow;
-import com.roxiun.mellow.api.hypixel.HypixelFeatures;
-import com.roxiun.mellow.stats.StatScope;
-import com.roxiun.mellow.stats.StatDefinition;
+import com.roxiun.mellow.api.tags.PlayerTag;
+import com.roxiun.mellow.cache.TabStats;
 import com.roxiun.mellow.config.MellowOneConfig;
-import com.roxiun.mellow.data.TabStats;
-import com.roxiun.mellow.util.formatting.FormattingUtils;
-import com.roxiun.mellow.util.player.PlayerUtils;
+import com.roxiun.mellow.feature.tags.TagPolicy;
+import com.roxiun.mellow.gamestate.GameSnapshot;
+import com.roxiun.mellow.gamestate.HypixelFeatures;
+import com.roxiun.mellow.mixin.PlayerTabOverlayAccessor;
+import com.roxiun.mellow.stats.StatDefinition;
+import com.roxiun.mellow.stats.StatFormatting;
+import com.roxiun.mellow.stats.StatScope;
+import com.roxiun.mellow.util.FormattingUtils;
+import com.roxiun.mellow.util.PlayerUtils;
+import com.roxiun.mellow.util.UUIDUtils;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Comparator;
 import java.util.List;
+import java.util.Locale;
 import java.util.UUID;
+import java.util.regex.Pattern;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.FontRenderer;
 import net.minecraft.client.gui.Gui;
 import net.minecraft.client.gui.GuiPlayerTabOverlay;
 import net.minecraft.client.network.NetHandlerPlayClient;
@@ -24,18 +33,25 @@ import net.minecraft.client.network.NetworkPlayerInfo;
 import net.minecraft.client.renderer.GlStateManager;
 import net.minecraft.entity.player.EntityPlayer;
 import net.minecraft.entity.player.EnumPlayerModelParts;
-import net.minecraft.scoreboard.ScorePlayerTeam;
-import net.minecraft.scoreboard.ScoreObjective;
 import net.minecraft.scoreboard.IScoreObjectiveCriteria;
+import net.minecraft.scoreboard.ScoreObjective;
+import net.minecraft.scoreboard.ScorePlayerTeam;
+import net.minecraft.scoreboard.Scoreboard;
 import net.minecraft.util.IChatComponent;
-import com.roxiun.mellow.mixin.PlayerTabOverlayAccessor;
 import net.minecraft.util.MathHelper;
 import net.minecraft.world.WorldSettings;
 
-public class ExtendedStatsTabOverlay extends Gui {
+/**
+ * Single-pass extended stats tab overlay.
+ * {@link #measure} computes every cell string, header, and row flag once into {@link Layout},
+ * and {@link #drawBody} renders directly from that snapshot with zero recomputation.
+ */
+public final class ExtendedStatsTabOverlay extends Gui {
 
-    private static final Ordering<NetworkPlayerInfo> PLAYER_ORDERING =
-        Ordering.from(new PlayerComparator());
+    private static final Ordering<NetworkPlayerInfo> PLAYER_ORDERING = Ordering.from(new PlayerComparator());
+    private static final Pattern STRIP_BOLD = Pattern.compile("(?i)§l");
+    private static final Pattern COLOR_OR_RESET = Pattern.compile("(?i)(§[0-9a-fr])");
+
     private static final int MAX_TAB_PLAYERS = 80;
     private static final int TOP_Y = 10;
     private static final int BORDER = 4;
@@ -53,32 +69,26 @@ public class ExtendedStatsTabOverlay extends Gui {
 
     private final Minecraft mc;
     private final MellowOneConfig config;
-
     private int scrollIndex;
     private int maxVisiblePlayers = 1;
-    private boolean combineTeamEnabled;
-    private int combineTeamTargetIndex = -1;
 
-    public ExtendedStatsTabOverlay(
-        Minecraft mcIn,
-        MellowOneConfig config
-    ) {
+    public ExtendedStatsTabOverlay(Minecraft mcIn, MellowOneConfig config) {
         this.mc = mcIn;
         this.config = config;
     }
 
-    /** One measurement is shared by the vanilla shell and the custom row pass. */
-    //? if ornithe {
-    public record Layout(StatScope scope, List<NetworkPlayerInfo> players,
-                         List<Integer> columns, List<Integer> widths, int tableWidth,
-                         int width, int bodyHeight, int totalHeight, int headerHeight, float scale,
-                         int visibleCount, int objectiveWidth, ScoreObjective objective) {}
-    //?} else {
-    /*public static final class Layout {
+    /** Immutable per-frame measurement + precomputed cell matrix shared by sizing and rendering. */
+    public static final class Layout {
         private final StatScope scope;
         private final List<NetworkPlayerInfo> players;
-        private final List<Integer> columns;
-        private final List<Integer> widths;
+        private final StatDefinition[] definitions;
+        private final String[] headers;
+        private final int[] widths;
+        private final int[] gaps;
+        private final String[][] cells;
+        private final boolean[] taggedRows;
+        private final int combineTeamTargetIndex;
+        private final boolean showHeads;
         private final int tableWidth;
         private final int width;
         private final int bodyHeight;
@@ -88,11 +98,38 @@ public class ExtendedStatsTabOverlay extends Gui {
         private final int visibleCount;
         private final int objectiveWidth;
         private final ScoreObjective objective;
-        public Layout(StatScope scope, List<NetworkPlayerInfo> players, List<Integer> columns, List<Integer> widths, int tableWidth, int width, int bodyHeight, int totalHeight, int headerHeight, float scale, int visibleCount, int objectiveWidth, ScoreObjective objective) {
+
+        Layout(
+            StatScope scope,
+            List<NetworkPlayerInfo> players,
+            StatDefinition[] definitions,
+            String[] headers,
+            int[] widths,
+            int[] gaps,
+            String[][] cells,
+            boolean[] taggedRows,
+            int combineTeamTargetIndex,
+            boolean showHeads,
+            int tableWidth,
+            int width,
+            int bodyHeight,
+            int totalHeight,
+            int headerHeight,
+            float scale,
+            int visibleCount,
+            int objectiveWidth,
+            ScoreObjective objective
+        ) {
             this.scope = scope;
             this.players = players;
-            this.columns = columns;
+            this.definitions = definitions;
+            this.headers = headers;
             this.widths = widths;
+            this.gaps = gaps;
+            this.cells = cells;
+            this.taggedRows = taggedRows;
+            this.combineTeamTargetIndex = combineTeamTargetIndex;
+            this.showHeads = showHeads;
             this.tableWidth = tableWidth;
             this.width = width;
             this.bodyHeight = bodyHeight;
@@ -103,10 +140,9 @@ public class ExtendedStatsTabOverlay extends Gui {
             this.objectiveWidth = objectiveWidth;
             this.objective = objective;
         }
+
         public StatScope scope() { return scope; }
         public List<NetworkPlayerInfo> players() { return players; }
-        public List<Integer> columns() { return columns; }
-        public List<Integer> widths() { return widths; }
         public int tableWidth() { return tableWidth; }
         public int width() { return width; }
         public int bodyHeight() { return bodyHeight; }
@@ -117,58 +153,191 @@ public class ExtendedStatsTabOverlay extends Gui {
         public int objectiveWidth() { return objectiveWidth; }
         public ScoreObjective objective() { return objective; }
     }
-    *///?}
 
-    public Layout measure(StatScope scope, int screenWidth, int screenHeight,
-                          IChatComponent header,
-                          IChatComponent footer,
-                          ScoreObjective objective) {
-        List<NetworkPlayerInfo> players = collectPlayers(mc.getNetHandler());
-        List<Integer> columns = ExtendedTabStatsColumns.getConfiguredColumns(scope, config);
-        if (columns.isEmpty()) columns = new ArrayList<>(java.util.Arrays.asList(0, 2));
-        resetTeamModeState();
-        columns = withAppliedTeamColumnMode(columns);
-        List<Integer> widths = computeColumnWidths(columns, players, scope);
-        int objectiveWidth = 0;
-        if (objective != null) {
-            boolean hearts = objective.getRenderType() == IScoreObjectiveCriteria.EnumRenderType.HEARTS;
-            boolean healthColumn = columns.stream().anyMatch(c -> ExtendedTabStatsColumns.isHealthColumn(scope, c));
-            if (!TabHealthValueResolver.isHealthObjective(objective) || !healthColumn) {
-                objectiveWidth = hearts ? 90 : mc.fontRendererObj.getStringWidth(formatHeader(objective.getDisplayName())) + 6;
-                if (!hearts) for (NetworkPlayerInfo info : players) {
-                    String value = Integer.toString(objective.getScoreboard().getValueFromObjective(
-                        info.getGameProfile().getName(), objective).getScorePoints());
-                    objectiveWidth = Math.max(objectiveWidth, mc.fontRendererObj.getStringWidth(value) + 6);
+    public Layout measure(
+        StatScope scope,
+        int screenWidth,
+        int screenHeight,
+        IChatComponent header,
+        IChatComponent footer,
+        ScoreObjective objective
+    ) {
+        FontRenderer font = mc.fontRendererObj;
+        GameSnapshot snapshot = HypixelFeatures.getInstance().getGameSnapshot();
+        List<NetworkPlayerInfo> players = collectPlayers(mc.getNetHandler(), snapshot);
+        List<Integer> rawColumns = ExtendedTabStatsColumns.getConfiguredColumns(scope, config);
+        if (rawColumns.isEmpty()) {
+            rawColumns = new ArrayList<>(Arrays.asList(0, 2));
+        }
+
+        boolean hasTagsColumn = false;
+        boolean hasHealthColumn = false;
+        for (int col : rawColumns) {
+            StatDefinition def = ExtendedTabStatsColumns.definition(scope, col);
+            if (def != null) {
+                if (def.style() == StatDefinition.Style.TAGS) hasTagsColumn = true;
+                else if (def.style() == StatDefinition.Style.HEALTH) hasHealthColumn = true;
+            }
+        }
+        boolean keepTagsInName = !hasTagsColumn;
+
+        int teamMode = getTeamColumnMode();
+        int combineTargetIndex = -1;
+        List<StatDefinition> defList = new ArrayList<>(rawColumns.size());
+        for (int col : rawColumns) {
+            StatDefinition def = ExtendedTabStatsColumns.definition(scope, col);
+            if (def != null) {
+                defList.add(def);
+            }
+        }
+        if (teamMode == TEAM_MODE_COMBINE_NAME || teamMode == TEAM_MODE_COMBINE_STARS) {
+            int teamIdx = indexOfStyle(defList, StatDefinition.Style.TEAM);
+            if (teamIdx >= 0) {
+                int targetIdx = findCombineTarget(defList, teamIdx, teamMode == TEAM_MODE_COMBINE_STARS);
+                if (targetIdx >= 0) {
+                    defList.remove(teamIdx);
+                    if (targetIdx > teamIdx) {
+                        targetIdx--;
+                    }
+                    combineTargetIndex = targetIdx;
                 }
             }
         }
-        int tableWidth = getTotalWidth(columns, widths) + objectiveWidth;
+
+        int colCount = defList.size();
+        int playerCount = players.size();
+        StatDefinition[] definitions = defList.toArray(new StatDefinition[colCount]);
+        String[] headers = new String[colCount];
+        int[] widths = new int[colCount];
+        int[] gaps = new int[colCount];
+        String[][] cells = new String[playerCount][colCount];
+        boolean[] taggedRows = new boolean[playerCount];
+
+        boolean showHeads = shouldShowHeads();
+        boolean hideTeamHeader = teamMode == TEAM_MODE_HIDE_HEADER;
+        boolean stripPadding = config != null && config.extendedTabStatsStripCombinedTeamPadding;
+        boolean highlightTagged = Mellow.config != null && Mellow.config.highlightTaggedPlayers;
+
+        for (int c = 0; c < colCount; c++) {
+            StatDefinition def = definitions[c];
+            String label = (def.style() == StatDefinition.Style.TEAM && hideTeamHeader)
+                ? ""
+                : formatHeader(titleCaseLabel(def.label()));
+            headers[c] = label;
+            widths[c] = Math.max(
+                minColumnWidth(def, showHeads, hideTeamHeader),
+                label.isEmpty() ? 0 : font.getStringWidth(label) + CELL_PADDING_X * 2
+            );
+            gaps[c] = (hideTeamHeader && def.style() == StatDefinition.Style.TEAM)
+                ? TEAM_COLLAPSED_GAP
+                : ExtendedTabStatsColumns.COLUMN_GAP;
+        }
+
+        for (int r = 0; r < playerCount; r++) {
+            NetworkPlayerInfo info = players.get(r);
+            GameProfile profile = info == null ? null : info.getGameProfile();
+            String playerName = profile == null ? null : profile.getName();
+            UUID playerUuid = profile == null ? null : profile.getId();
+
+            if (playerName == null || playerName.isEmpty()) {
+                Arrays.fill(cells[r], "");
+                continue;
+            }
+
+            TabStats stats = Mellow.tabStats.get(playerName);
+            String resolvedRealName = Mellow.nickUtils == null ? null : Mellow.nickUtils.getResolvedRealNameForNick(playerName);
+            boolean isNicked = Mellow.nickUtils != null && Mellow.nickUtils.isNicked(playerName);
+            if (resolvedRealName != null && Mellow.nickUtils != null) {
+                stats = Mellow.nickUtils.getResolvedTabStatsForNick(playerName, scope);
+            }
+
+            boolean blacklisted = playerUuid != null && Mellow.blacklistManager != null && Mellow.blacklistManager.contains(playerUuid);
+            boolean annoylisted = playerUuid != null && Mellow.annoylistManager != null && Mellow.annoylistManager.contains(playerUuid);
+            List<PlayerTag> visibleTags = stats == null ? java.util.Collections.emptyList() : TagPolicy.visible(stats.getTags(), Mellow.config);
+            taggedRows[r] = highlightTagged && (blacklisted || annoylisted || !visibleTags.isEmpty());
+
+            // Resolve team prefix/suffix ONCE per player instead of once per cell.
+            String teamPrefix = "";
+            String teamSuffix = "";
+            ScorePlayerTeam team = resolveTeam(info, playerName);
+            if (team != null) {
+                String rawPrefix = team.getColorPrefix();
+                int len = rawPrefix == null ? 0 : rawPrefix.length();
+                if (len == 10) {
+                    teamPrefix = rawPrefix;
+                    teamSuffix = team.getColorSuffix() == null ? "" : team.getColorSuffix();
+                } else if (len == 8) {
+                    teamPrefix = rawPrefix;
+                }
+            }
+            String teamColor = PlayerUtils.getTeamColor(teamPrefix);
+
+            for (int c = 0; c < colCount; c++) {
+                StatDefinition def = definitions[c];
+                String value = resolveCellValue(
+                    def, info, playerName, playerUuid, teamPrefix, teamSuffix, teamColor,
+                    stats, isNicked, resolvedRealName, snapshot, keepTagsInName,
+                    blacklisted, annoylisted, visibleTags
+                );
+                if (c == combineTargetIndex && !teamPrefix.trim().isEmpty()) {
+                    value = combineTeamValue(teamPrefix, value, stripPadding);
+                }
+                cells[r][c] = value;
+
+                int extra = def.style() == StatDefinition.Style.NAME && showHeads ? HEAD_ICON_SIZE + HEAD_TEXT_GAP : 0;
+                int cellW = font.getStringWidth(value) + CELL_PADDING_X * 2 + extra;
+                if (cellW > widths[c]) {
+                    widths[c] = cellW;
+                }
+            }
+        }
+
+        int tableWidth = 0;
+        for (int c = 0; c < colCount; c++) {
+            int maxW = definitions[c].maximumWidth()
+                + (definitions[c].style() == StatDefinition.Style.NAME && showHeads ? 10 : 0);
+            widths[c] = Math.min(widths[c], maxW);
+            tableWidth += widths[c];
+            if (c < colCount - 1) {
+                tableWidth += gaps[c];
+            }
+        }
+
+        int objectiveWidth = measureObjectiveWidth(objective, players, hasHealthColumn, font);
+        tableWidth += objectiveWidth;
+
         int available = Math.max(1, screenWidth - 50);
         float scale = Math.min(1F, (float) available / Math.max(1, tableWidth));
         int width = MathHelper.ceiling_float_int(tableWidth * scale);
         int textHeight = 0;
-        for (IChatComponent text : new IChatComponent[]{header, footer}) {
+        for (IChatComponent text : new IChatComponent[] { header, footer }) {
             if (text == null) continue;
-            List<String> lines = mc.fontRendererObj.listFormattedStringToWidth(text.getFormattedText(), available);
-            for (String line : lines) width = Math.max(width, mc.fontRendererObj.getStringWidth(line));
-            textHeight += lines.size() * mc.fontRendererObj.FONT_HEIGHT + 1;
+            List<String> lines = font.listFormattedStringToWidth(text.getFormattedText(), available);
+            for (String line : lines) {
+                width = Math.max(width, font.getStringWidth(line));
+            }
+            textHeight += lines.size() * font.FONT_HEIGHT + 1;
         }
-        // Expand the native shell equally on both sides, including wide headers/footers.
-        // Content stays centered and retains its existing cell spacing and scale.
         width += OUTER_PADDING_X * 2;
+
         int headerHeight = config.extendedTabStatsHeaders == 2 ? 0 : HEADER_HEIGHT + (hasRowBackgrounds() ? 1 : 0);
         int availableBody = Math.max(9, screenHeight - TOP_Y - textHeight - BORDER);
         int capacity = Math.max(1, (int) ((availableBody - 8) / scale - headerHeight) / getRowStep());
-        boolean scrolls = players.size() > capacity;
-        if (scrolls) capacity = Math.max(1, capacity - 1); // Dedicated scroll status line.
+        boolean scrolls = playerCount > capacity;
+        if (scrolls) {
+            capacity = Math.max(1, capacity - 1);
+        }
         maxVisiblePlayers = capacity;
-        int count = Math.min(players.size(), capacity);
-        scrollIndex = MathHelper.clamp_int(scrollIndex, 0, Math.max(0, players.size() - count));
+        int count = Math.min(playerCount, capacity);
+        scrollIndex = MathHelper.clamp_int(scrollIndex, 0, Math.max(0, playerCount - count));
         int pixels = MathHelper.ceiling_float_int((headerHeight + count * getRowStep() + (scrolls ? 9 : 0)) * scale);
-        // Vanilla reserves its body in nine-pixel rows. Keep footer positioning native.
         int bodyHeight = ((pixels + 8) / 9) * 9;
-        return new Layout(scope, players, columns, widths, tableWidth, width, bodyHeight,
-            bodyHeight + textHeight, headerHeight, scale, count, objectiveWidth, objective);
+
+        return new Layout(
+            scope, players, definitions, headers, widths, gaps, cells, taggedRows,
+            combineTargetIndex, showHeads, tableWidth, width, bodyHeight, bodyHeight + textHeight,
+            headerHeight, scale, count, objectiveWidth, objective
+        );
     }
 
     public void drawBody(Layout layout, int screenWidth, int top, GuiPlayerTabOverlay vanilla) {
@@ -177,52 +346,46 @@ public class ExtendedStatsTabOverlay extends Gui {
         //?}
         GlStateManager.pushMatrix();
         try {
-            GlStateManager.translate(screenWidth / 2 - layout.tableWidth() * layout.scale() / 2, top, 0);
-            GlStateManager.scale(layout.scale(), layout.scale(), 1);
+            FontRenderer font = mc.fontRendererObj;
+            GlStateManager.translate(screenWidth / 2 - layout.tableWidth * layout.scale / 2, top, 0);
+            GlStateManager.scale(layout.scale, layout.scale, 1);
             GlStateManager.color(1, 1, 1, 1);
-            int textOffset = hasRowBackgrounds() ? 1 : 0;
-            if (hasRowBackgrounds() && layout.headerHeight() > 0) {
-                drawRect(0, 0, layout.tableWidth(), HEADER_HEIGHT, 0x20FFFFFF);
+
+            boolean rowBgs = hasRowBackgrounds();
+            int rowStep = getRowStep();
+            int textOffset = rowBgs ? 1 : 0;
+
+            if (rowBgs && layout.headerHeight > 0) {
+                drawRect(0, 0, layout.tableWidth, HEADER_HEIGHT, 0x20FFFFFF);
             }
-            drawHeaders(layout.columns(), layout.widths(), layout.scope(), 0, textOffset);
-            int scoreX = layout.tableWidth() - layout.objectiveWidth();
-            if (layout.objectiveWidth() > 0 && layout.headerHeight() > 0) {
-                String title = layout.objective().getRenderType() == IScoreObjectiveCriteria.EnumRenderType.HEARTS
-                    ? "HP" : layout.objective().getDisplayName();
-                mc.fontRendererObj.drawStringWithShadow(formatHeader(title), scoreX + 3, textOffset, -1);
-            }
-            int end = Math.min(layout.players().size(), scrollIndex + layout.visibleCount());
-            int y = layout.headerHeight();
-            for (NetworkPlayerInfo info : layout.players().subList(scrollIndex, end)) {
-                int background = getRowBackground(info);
-                if (background != 0) drawRect(0, y, layout.tableWidth(), y + getRowStep() - (hasRowBackgrounds() ? 1 : 0), background);
-                drawValues(layout.columns(), layout.widths(), layout.scope(), info, 0, y + textOffset);
-                if (layout.objectiveWidth() > 0 && info.getGameType() != WorldSettings.GameType.SPECTATOR) {
-                    //? if ornithe {
-                    ((PlayerTabOverlayAccessor) vanilla).mellow$drawScoreboardValues(
-                        layout.objective(), y + textOffset, info.getGameProfile().getName(), scoreX + 3,
-                        layout.tableWidth() - 3, info);
-                    //?} else {
-                    /*if (layout.objective().getRenderType() == IScoreObjectiveCriteria.EnumRenderType.HEARTS) {
-                        ((PlayerTabOverlayAccessor) vanilla).mellow$drawScoreboardValues(
-                            layout.objective(), y + textOffset, info.getGameProfile().getName(), scoreX + 3,
-                            layout.tableWidth() - 3, info);
-                    } else {
-                        // VanillaHUD's native numeric-score redirect assumes vanilla row/ping
-                        // coordinates. Draw the same value in our measured score column.
-                        String score = "§e" + layout.objective().getScoreboard().getValueFromObjective(
-                            info.getGameProfile().getName(), layout.objective()).getScorePoints();
-                        mc.fontRendererObj.drawStringWithShadow(score,
-                            layout.tableWidth() - 3 - mc.fontRendererObj.getStringWidth(score), y + textOffset, -1);
-                    }
-                    *///?}
+            if (layout.headerHeight > 0) {
+                drawHeaders(layout, textOffset, font);
+                if (layout.objectiveWidth > 0) {
+                    int scoreX = layout.tableWidth - layout.objectiveWidth;
+                    String title = layout.objective.getRenderType() == IScoreObjectiveCriteria.EnumRenderType.HEARTS
+                        ? "HP" : layout.objective.getDisplayName();
+                    font.drawStringWithShadow(formatHeader(title), scoreX + 3, textOffset, -1);
                 }
-                y += getRowStep();
             }
-            if (layout.players().size() > layout.visibleCount()) {
-                String status = "§7" + (scrollIndex + 1) + "–" + end + " / " + layout.players().size();
-                mc.fontRendererObj.drawStringWithShadow(status,
-                    (layout.tableWidth() - mc.fontRendererObj.getStringWidth(status)) / 2, y, -1);
+
+            int scoreX = layout.tableWidth - layout.objectiveWidth;
+            int end = Math.min(layout.players.size(), scrollIndex + layout.visibleCount);
+            int y = layout.headerHeight;
+            for (int row = scrollIndex; row < end; row++) {
+                NetworkPlayerInfo info = layout.players.get(row);
+                int bg = layout.taggedRows[row] ? 0x40550000 : (rowBgs ? 0x20FFFFFF : 0);
+                if (bg != 0) {
+                    drawRect(0, y, layout.tableWidth, y + rowStep - (rowBgs ? 1 : 0), bg);
+                }
+                drawRow(layout, row, info, y + textOffset, font);
+                if (layout.objectiveWidth > 0 && info.getGameType() != WorldSettings.GameType.SPECTATOR) {
+                    drawObjectiveScore(layout, vanilla, info, scoreX, y + textOffset, font);
+                }
+                y += rowStep;
+            }
+            if (layout.players.size() > layout.visibleCount) {
+                String status = "§7" + (scrollIndex + 1) + "–" + end + " / " + layout.players.size();
+                font.drawStringWithShadow(status, (layout.tableWidth - font.getStringWidth(status)) / 2, y, -1);
             }
         } finally {
             //? if ornithe {
@@ -244,19 +407,14 @@ public class ExtendedStatsTabOverlay extends Gui {
         if (wheelDelta == 0) {
             return false;
         }
-
-        int effectiveCount = mc.getNetHandler() == null ? 0 : collectPlayers(mc.getNetHandler()).size();
+        int effectiveCount = mc.getNetHandler() == null
+            ? 0
+            : collectPlayers(mc.getNetHandler(), HypixelFeatures.getInstance().getGameSnapshot()).size();
         if (effectiveCount <= maxVisiblePlayers) {
             return false;
         }
-
         int maxScroll = Math.max(0, effectiveCount - maxVisiblePlayers);
-        if (wheelDelta > 0) {
-            scrollIndex--;
-        } else {
-            scrollIndex++;
-        }
-        scrollIndex = MathHelper.clamp_int(scrollIndex, 0, maxScroll);
+        scrollIndex = MathHelper.clamp_int(scrollIndex + (wheelDelta > 0 ? -1 : 1), 0, maxScroll);
         return true;
     }
 
@@ -265,660 +423,406 @@ public class ExtendedStatsTabOverlay extends Gui {
         maxVisiblePlayers = 1;
     }
 
-    private List<NetworkPlayerInfo> collectPlayers(NetHandlerPlayClient netHandler) {
-        List<NetworkPlayerInfo> sorted = PLAYER_ORDERING.sortedCopy(
-            netHandler.getPlayerInfoMap()
+    private void drawHeaders(Layout layout, int y, FontRenderer font) {
+        int x = 0;
+        for (int c = 0; c < layout.definitions.length; c++) {
+            String header = layout.headers[c];
+            int w = layout.widths[c];
+            if (!header.isEmpty()) {
+                StatDefinition def = layout.definitions[c];
+                int hw = font.getStringWidth(header);
+                int drawX;
+                if (isCentered(def)) {
+                    drawX = x + (w - hw) / 2;
+                } else if (isRightAligned(def, c, layout.combineTeamTargetIndex)) {
+                    drawX = x + w - CELL_PADDING_X - hw;
+                } else {
+                    drawX = x + CELL_PADDING_X + (def.style() == StatDefinition.Style.NAME && layout.showHeads ? HEAD_ICON_SIZE + HEAD_TEXT_GAP : 0);
+                }
+                font.drawStringWithShadow(header, drawX, y, -1);
+            }
+            x += w + (c < layout.definitions.length - 1 ? layout.gaps[c] : 0);
+        }
+    }
+
+    private void drawRow(Layout layout, int row, NetworkPlayerInfo info, int baselineY, FontRenderer font) {
+        int x = 0;
+        String[] rowCells = layout.cells[row];
+        for (int c = 0; c < layout.definitions.length; c++) {
+            StatDefinition def = layout.definitions[c];
+            int w = layout.widths[c];
+            int textStartX = x + CELL_PADDING_X;
+            int reserved = CELL_PADDING_X * 2;
+
+            if (def.style() == StatDefinition.Style.NAME && layout.showHeads) {
+                drawPlayerHead(info, x + CELL_PADDING_X, baselineY + (font.FONT_HEIGHT - HEAD_ICON_SIZE) / 2);
+                textStartX += HEAD_ICON_SIZE + HEAD_TEXT_GAP;
+                reserved += HEAD_ICON_SIZE + HEAD_TEXT_GAP;
+            }
+
+            String value = fitToWidth(rowCells[c], Math.max(1, w - reserved), font);
+            if (!value.isEmpty()) {
+                int drawX;
+                if (isCentered(def)) {
+                    drawX = x + (w - font.getStringWidth(value)) / 2;
+                } else if (isRightAligned(def, c, layout.combineTeamTargetIndex)) {
+                    drawX = x + w - CELL_PADDING_X - font.getStringWidth(value);
+                } else {
+                    drawX = textStartX;
+                }
+                font.drawStringWithShadow(value, drawX, baselineY, -1);
+            }
+            x += w + (c < layout.definitions.length - 1 ? layout.gaps[c] : 0);
+        }
+    }
+
+    private void drawObjectiveScore(
+        Layout layout,
+        GuiPlayerTabOverlay vanilla,
+        NetworkPlayerInfo info,
+        int scoreX,
+        int baselineY,
+        FontRenderer font
+    ) {
+        String name = info.getGameProfile().getName();
+        //? if ornithe {
+        ((PlayerTabOverlayAccessor) vanilla).mellow$drawScoreboardValues(
+            layout.objective, baselineY, name, scoreX + 3, layout.tableWidth - 3, info
         );
+        //?} else {
+        /*if (layout.objective.getRenderType() == IScoreObjectiveCriteria.EnumRenderType.HEARTS) {
+            ((PlayerTabOverlayAccessor) vanilla).mellow$drawScoreboardValues(
+                layout.objective, baselineY, name, scoreX + 3, layout.tableWidth - 3, info
+            );
+        } else {
+            Scoreboard board = layout.objective.getScoreboard();
+            int points = board.entityHasObjective(name, layout.objective)
+                ? board.getValueFromObjective(name, layout.objective).getScorePoints()
+                : 0;
+            String score = "§e" + points;
+            font.drawStringWithShadow(score, layout.tableWidth - 3 - font.getStringWidth(score), baselineY, -1);
+        }
+        *///?}
+    }
+
+    private int measureObjectiveWidth(
+        ScoreObjective objective,
+        List<NetworkPlayerInfo> players,
+        boolean hasHealthColumn,
+        FontRenderer font
+    ) {
+        if (objective == null || (TabHealthValueResolver.isHealthObjective(objective) && hasHealthColumn)) {
+            return 0;
+        }
+        if (objective.getRenderType() == IScoreObjectiveCriteria.EnumRenderType.HEARTS) {
+            return 90;
+        }
+        int width = font.getStringWidth(formatHeader(objective.getDisplayName())) + 6;
+        Scoreboard board = objective.getScoreboard();
+        for (NetworkPlayerInfo info : players) {
+            String name = info.getGameProfile().getName();
+            if (!board.entityHasObjective(name, objective)) {
+                continue;
+            }
+            String value = Integer.toString(board.getValueFromObjective(name, objective).getScorePoints());
+            width = Math.max(width, font.getStringWidth(value) + 6);
+        }
+        return width;
+    }
+
+    private String resolveCellValue(
+        StatDefinition def,
+        NetworkPlayerInfo info,
+        String playerName,
+        UUID playerUuid,
+        String teamPrefix,
+        String teamSuffix,
+        String teamColor,
+        TabStats stats,
+        boolean isNicked,
+        String resolvedRealName,
+        GameSnapshot snapshot,
+        boolean keepTagsInName,
+        boolean blacklisted,
+        boolean annoylisted,
+        List<PlayerTag> visibleTags
+    ) {
+        switch (def.style()) {
+            case HEALTH:
+                return TabHealthValueResolver.getFormattedHealth(mc, info);
+            case TAGS:
+                return buildTagsColumnValue(blacklisted, annoylisted, visibleTags);
+            case PING:
+                return buildPingValue(info);
+            case TEAM:
+                return teamPrefix;
+            case NAME: {
+                String value = resolvedRealName != null && !resolvedRealName.trim().isEmpty()
+                    ? "§r" + teamColor + playerName + teamSuffix + " §7(" + resolvedRealName + "§7)"
+                    : TabNameFormatter.format(info, teamPrefix, stats == null ? null : stats.getFormattedNameWithRank(),
+                        snapshot, config.showRanksInGameTabStats, isNicked);
+                if (keepTagsInName) {
+                    value = appendNameTags(value, blacklisted, annoylisted, visibleTags);
+                }
+                return value;
+            }
+            case BEDWARS_STARS:
+            case BADGE: {
+                String val = def.value(stats);
+                if (val == null || val.isEmpty()) {
+                    return isNicked ? getNickLabel() : "";
+                }
+                if (def.style() == StatDefinition.Style.BEDWARS_STARS) {
+                    String formatted = config.showStarsWithBrackets
+                        ? (StatFormatting.hasOuterBrackets(val) ? val : "§7[" + val + "§7]")
+                        : StatFormatting.stripOuterBrackets(val);
+                    return formatted + "§r";
+                }
+                return val + "§r";
+            }
+            case BEDWARS_WINSTREAK:
+                return buildBedwarsWinstreakValue(stats, isNicked, playerUuid);
+            case TITLE: {
+                String val = def.value(stats);
+                if (isNicked && (val == null || val.isEmpty())) return getNickLabel();
+                return val != null && !val.isEmpty() ? val : (isNicked && stats == null ? "-" : "");
+            }
+            default: {
+                String val = def.value(stats);
+                return val != null && !val.isEmpty() ? val : (isNicked && stats == null ? "-" : "");
+            }
+        }
+    }
+
+    private ScorePlayerTeam resolveTeam(NetworkPlayerInfo info, String playerName) {
+        ScorePlayerTeam team = info.getPlayerTeam();
+        if (team != null) {
+            return team;
+        }
+        return mc.theWorld == null || mc.theWorld.getScoreboard() == null
+            ? null
+            : mc.theWorld.getScoreboard().getPlayersTeam(playerName);
+    }
+
+    private List<NetworkPlayerInfo> collectPlayers(NetHandlerPlayClient netHandler, GameSnapshot snapshot) {
+        List<NetworkPlayerInfo> sorted = PLAYER_ORDERING.sortedCopy(netHandler.getPlayerInfoMap());
         List<NetworkPlayerInfo> filtered = sorted;
-        if (shouldFilterObfuscatedPregameEntries()) {
+        if (snapshot != null && snapshot.isPregame()) {
             filtered = new ArrayList<>(sorted.size());
             for (NetworkPlayerInfo info : sorted) {
-                if (!isObfuscatedTabEntry(info)) {
+                if (!PlayerUtils.isObfuscatedTabEntry(info)) {
                     filtered.add(info);
                 }
             }
         }
-
-        if (VanillaHudTabIntegration.selfAtTop()) {
+        if (VanillaHudTabIntegration.selfAtTop() && mc.thePlayer != null) {
             filtered = new ArrayList<>(filtered);
-            java.util.UUID self = mc.thePlayer.getUniqueID();
-            filtered.sort(java.util.Comparator.comparing(info -> !self.equals(info.getGameProfile().getId())));
+            UUID self = mc.thePlayer.getUniqueID();
+            filtered.sort(Comparator.comparing(info -> !self.equals(info.getGameProfile().getId())));
         }
         int limit = VanillaHudTabIntegration.playerLimit(MAX_TAB_PLAYERS);
-        if (filtered.size() <= limit) {
-            return filtered;
-        }
-        return new ArrayList<>(filtered.subList(0, limit));
+        return filtered.size() <= limit ? filtered : new ArrayList<>(filtered.subList(0, limit));
     }
 
-    private boolean shouldFilterObfuscatedPregameEntries() {
-        return (
-            HypixelFeatures.getInstance().getGameSnapshot() != null &&
-            HypixelFeatures.getInstance().getGameSnapshot().isPregame()
-        );
-    }
-
-    private boolean isObfuscatedTabEntry(NetworkPlayerInfo info) {
-        return PlayerUtils.isObfuscatedTabEntry(info);
-    }
-
-    private void resetTeamModeState() {
-        combineTeamEnabled = false;
-        combineTeamTargetIndex = -1;
-    }
-
-    private List<Integer> withAppliedTeamColumnMode(List<Integer> baseColumns) {
-        List<Integer> result = new ArrayList<>(baseColumns);
-        int mode = getTeamColumnMode();
-        if (
-            mode == TEAM_MODE_OWN_COLUMN || mode == TEAM_MODE_HIDE_HEADER
-        ) {
-            return result;
-        }
-
-        int teamIndex = result.indexOf(0);
-        if (teamIndex < 0) {
-            return result;
-        }
-
-        int preferredTargetColumn = mode == TEAM_MODE_COMBINE_STARS ? 1 : 2;
-        int targetIndex = findTeamCombineTargetIndex(
-            result,
-            teamIndex,
-            preferredTargetColumn
-        );
-        if (targetIndex < 0) {
-            return result;
-        }
-
-        result.remove(teamIndex);
-        if (targetIndex > teamIndex) {
-            targetIndex--;
-        }
-
-        combineTeamEnabled = true;
-        combineTeamTargetIndex = targetIndex;
-        return result;
-    }
-
-    private int findTeamCombineTargetIndex(
-        List<Integer> columns,
-        int teamIndex,
-        int preferredTargetColumn
-    ) {
-        int preferredIndex = columns.indexOf(preferredTargetColumn);
-        if (preferredIndex >= 0 && preferredIndex != teamIndex) {
-            return preferredIndex;
-        }
-
-        for (int i = teamIndex + 1; i < columns.size(); i++) {
-            if (columns.get(i) != 0) {
-                return i;
-            }
-        }
-
-        for (int i = 0; i < columns.size(); i++) {
-            if (i != teamIndex && columns.get(i) != 0) {
-                return i;
-            }
-        }
-
-        return -1;
-    }
-
-    private List<Integer> computeColumnWidths(
-        List<Integer> columns,
-        List<NetworkPlayerInfo> players,
-        StatScope scope
-    ) {
-        List<Integer> widths = new ArrayList<>(columns.size());
-
-        for (int i = 0; i < columns.size(); i++) {
-            int column = columns.get(i);
-            String headerLabel = formatHeader(getHeaderLabel(scope, column));
-            int width = Math.max(
-                getMinimumColumnWidth(scope, column),
-                headerLabel.isEmpty()
-                    ? 0
-                    : mc.fontRendererObj.getStringWidth(headerLabel) + CELL_PADDING_X * 2
-            );
-
-            for (NetworkPlayerInfo info : players) {
-                int contentWidth = getCellContentWidth(info, column, scope, i);
-                int extra =
-                    column == 2 && shouldShowHeadsInExtendedView()
-                        ? HEAD_ICON_SIZE + HEAD_TEXT_GAP
-                        : 0;
-                width = Math.max(
-                    width,
-                    contentWidth + CELL_PADDING_X * 2 + extra
-                );
-            }
-
-            width = Math.min(width, getMaximumColumnWidth(scope, column));
-            widths.add(width);
-        }
-
-        return widths;
-    }
-
-    private int getTotalWidth(List<Integer> columns, List<Integer> columnWidths) {
-        int total = 0;
-        for (int i = 0; i < columnWidths.size(); i++) {
-            if (i > 0) {
-                total += getGapAfterColumn(columns, i - 1);
-            }
-            total += columnWidths.get(i);
-        }
-        return total;
-    }
-
-    private void drawHeaders(
-        List<Integer> columns,
-        List<Integer> columnWidths,
-        StatScope scope,
-        int startX,
-        int y
-    ) {
-        int x = startX;
-        for (int i = 0; i < columns.size(); i++) {
-            int column = columns.get(i);
-            String header = formatHeader(getHeaderLabel(scope, column));
-            int width = columnWidths.get(i);
-            if (!header.isEmpty()) {
-                int headerWidth = mc.fontRendererObj.getStringWidth(header);
-                int drawX;
-                if (isCenterAlignedColumn(scope, column)) {
-                    drawX = x + (width - headerWidth) / 2;
-                } else if (isRightAlignedColumn(scope, column, i)) {
-                    drawX = x + width - CELL_PADDING_X - headerWidth;
-                } else {
-                    drawX =
-                        x +
-                        CELL_PADDING_X +
-                        (column == 2 && shouldShowHeadsInExtendedView()
-                                ? HEAD_ICON_SIZE + HEAD_TEXT_GAP
-                                : 0);
-                }
-                mc.fontRendererObj.drawStringWithShadow(header, drawX, y, -1);
-            }
-            x += columnWidths.get(i);
-            if (i < columns.size() - 1) {
-                x += getGapAfterColumn(columns, i);
-            }
-        }
-    }
-
-    private void drawValues(
-        List<Integer> columns,
-        List<Integer> columnWidths,
-        StatScope scope,
-        NetworkPlayerInfo info,
-        int startX,
-        int baselineY
-    ) {
-        int x = startX;
-        for (int i = 0; i < columns.size(); i++) {
-            int column = columns.get(i);
-            int width = columnWidths.get(i);
-            int textStartX = x + CELL_PADDING_X;
-            int reservedLeft = CELL_PADDING_X * 2;
-
-            if (column == 2 && shouldShowHeadsInExtendedView()) {
-                int headX = x + CELL_PADDING_X;
-                int headY = baselineY + (mc.fontRendererObj.FONT_HEIGHT - HEAD_ICON_SIZE) / 2;
-                drawPlayerHead(info, headX, headY, HEAD_ICON_SIZE);
-                textStartX += HEAD_ICON_SIZE + HEAD_TEXT_GAP;
-                reservedLeft += HEAD_ICON_SIZE + HEAD_TEXT_GAP;
-            }
-
-            int maxTextWidth = Math.max(1, width - reservedLeft);
-
-            String value = fitToWidth(
-                getDisplayValue(info, column, scope, i),
-                maxTextWidth
-            );
-            if (value != null && !value.isEmpty()) {
-                int drawX;
-                if (isCenterAlignedColumn(scope, column)) {
-                    drawX = x + (width - mc.fontRendererObj.getStringWidth(value)) / 2;
-                } else if (isRightAlignedColumn(scope, column, i)) {
-                    drawX =
-                        x +
-                        width -
-                        CELL_PADDING_X -
-                        mc.fontRendererObj.getStringWidth(value);
-                } else {
-                    drawX = textStartX;
-                }
-                mc.fontRendererObj.drawStringWithShadow(value, drawX, baselineY, -1);
-            }
-            x += width;
-            if (i < columns.size() - 1) {
-                x += getGapAfterColumn(columns, i);
-            }
-        }
-    }
-
-    private int getCellContentWidth(
-        NetworkPlayerInfo info,
-        int column,
-        StatScope scope,
-        int columnIndex
-    ) {
-
-        return mc.fontRendererObj.getStringWidth(
-            getDisplayValue(info, column, scope, columnIndex)
-        );
-    }
-
-    private String fitToWidth(String value, int width) {
-        if (value == null || value.isEmpty()) {
-            return "";
-        }
-
-        if (mc.fontRendererObj.getStringWidth(value) <= width) {
-            return value;
-        }
-
-        String suffix = "§7...";
-        int suffixWidth = mc.fontRendererObj.getStringWidth(suffix);
-        int trimmedWidth = Math.max(0, width - suffixWidth);
-        String trimmed = mc.fontRendererObj.trimStringToWidth(value, trimmedWidth);
-        if (trimmed == null || trimmed.isEmpty()) {
-            return "";
-        }
-        return trimmed + suffix;
-    }
-
-    private void drawPlayerHead(
-        NetworkPlayerInfo playerInfo,
-        int x,
-        int y,
-        int size
-    ) {
-        if (playerInfo == null || playerInfo.getGameProfile() == null) {
+    private void drawPlayerHead(NetworkPlayerInfo info, int x, int y) {
+        if (info == null || info.getGameProfile() == null || info.getLocationSkin() == null) {
             return;
         }
-
-        if (playerInfo.getLocationSkin() == null) {
-            return;
-        }
-
-        GameProfile gameProfile = playerInfo.getGameProfile();
-        EntityPlayer entityPlayer = mc.theWorld == null
-            ? null
-            : mc.theWorld.getPlayerEntityByUUID(gameProfile.getId());
-        boolean upsideDown =
-            entityPlayer != null &&
-            entityPlayer.isWearing(EnumPlayerModelParts.CAPE) &&
-            ("Dinnerbone".equals(gameProfile.getName()) ||
-                "Grumm".equals(gameProfile.getName()));
-
+        GameProfile profile = info.getGameProfile();
+        EntityPlayer entity = mc.theWorld == null ? null : mc.theWorld.getPlayerEntityByUUID(profile.getId());
+        boolean upsideDown = entity != null
+            && entity.isWearing(EnumPlayerModelParts.CAPE)
+            && ("Dinnerbone".equals(profile.getName()) || "Grumm".equals(profile.getName()));
         int vBase = 8 + (upsideDown ? 8 : 0);
         int vSize = 8 * (upsideDown ? -1 : 1);
 
-        mc.getTextureManager().bindTexture(playerInfo.getLocationSkin());
+        mc.getTextureManager().bindTexture(info.getLocationSkin());
         GlStateManager.color(1.0F, 1.0F, 1.0F, 1.0F);
         GlStateManager.enableBlend();
         GlStateManager.enableAlpha();
         GlStateManager.tryBlendFuncSeparate(770, 771, 1, 0);
-
-        Gui.drawScaledCustomSizeModalRect(
-            x,
-            y,
-            8.0F,
-            (float) vBase,
-            8,
-            vSize,
-            size,
-            size,
-            64.0F,
-            64.0F
-        );
-
-        if (entityPlayer != null && entityPlayer.isWearing(EnumPlayerModelParts.HAT)) {
-            Gui.drawScaledCustomSizeModalRect(
-                x,
-                y,
-                40.0F,
-                (float) vBase,
-                8,
-                vSize,
-                size,
-                size,
-                64.0F,
-                64.0F
-            );
+        Gui.drawScaledCustomSizeModalRect(x, y, 8.0F, (float) vBase, 8, vSize, HEAD_ICON_SIZE, HEAD_ICON_SIZE, 64.0F, 64.0F);
+        if (entity != null && entity.isWearing(EnumPlayerModelParts.HAT)) {
+            Gui.drawScaledCustomSizeModalRect(x, y, 40.0F, (float) vBase, 8, vSize, HEAD_ICON_SIZE, HEAD_ICON_SIZE, 64.0F, 64.0F);
         }
     }
 
-    private boolean isRightAlignedColumn(
-        StatScope scope,
-        int column,
-        int columnIndex
-    ) {
-        if (isTeamCombinedTargetColumn(columnIndex)) {
-            return false;
+    private String buildBedwarsWinstreakValue(TabStats stats, boolean isNicked, UUID playerUuid) {
+        String raw = stats != null ? stats.value("winstreak") : null;
+        String visible = raw != null && !raw.isEmpty() ? raw : (isNicked && stats == null ? "-" : "");
+        if (Mellow.config == null
+            || !Mellow.config.showHiddenWinstreaks
+            || Mellow.auroraWinstreakService == null
+            || playerUuid == null
+            || !FormattingUtils.isHiddenOrEmptyWinstreakDisplay(visible)) {
+            return visible;
         }
-        if (ExtendedTabStatsColumns.isTagsColumn(scope, column)) {
-            return false;
-        }
-        return column != 0 && column != 2;
+        int ws = Mellow.auroraWinstreakService.getMatchWinstreak(UUIDUtils.toCompact(playerUuid));
+        return ws < 0 ? visible : FormattingUtils.formatBedwarsWinstreakWithColor(ws);
     }
 
-    private boolean isTeamCombinedTargetColumn(int columnIndex) {
-        return (
-            combineTeamEnabled &&
-            combineTeamTargetIndex >= 0 &&
-            columnIndex == combineTeamTargetIndex
-        );
+    private static String buildPingValue(NetworkPlayerInfo info) {
+        if (Mellow.config == null || info == null || info.getGameProfile() == null || info.getGameProfile().getId() == null) {
+            return "";
+        }
+        int ping = info.getResponseTime();
+        if (ping <= 1 || ping >= 999) return "§7?";
+        if (ping < 50) return "§a" + ping;
+        if (ping < 100) return "§e" + ping;
+        if (ping < 200) return "§6" + ping;
+        return "§c" + ping;
     }
 
-    private String getDisplayValue(
-        NetworkPlayerInfo info,
-        int column,
-        StatScope scope,
-        int columnIndex
-    ) {
-        String value = getColumnValue(info, column, scope);
-        if (!isTeamCombinedTargetColumn(columnIndex)) {
-            return value;
+    private static String buildTagsColumnValue(boolean blacklisted, boolean annoylisted, List<PlayerTag> visibleTags) {
+        if (!blacklisted && !annoylisted && visibleTags.isEmpty()) {
+            return "";
         }
+        StringBuilder sb = new StringBuilder();
+        if (blacklisted) sb.append("§8[§4BL§8]§r");
+        if (annoylisted) {
+            if (sb.length() > 0) sb.append(' ');
+            sb.append("§8[§3AL§8]§r");
+        }
+        for (PlayerTag tag : visibleTags) {
+            if (sb.length() > 0) sb.append(' ');
+            sb.append(tag.getIcon());
+        }
+        return sb.toString();
+    }
 
-        String team = getColumnValue(info, 0, scope);
-        if (team == null || team.trim().isEmpty()) {
+    private static String appendNameTags(String value, boolean blacklisted, boolean annoylisted, List<PlayerTag> visibleTags) {
+        if (!blacklisted && !annoylisted && visibleTags.isEmpty()) {
             return value == null ? "" : value;
         }
-        if (value == null || value.isEmpty()) {
-            return shouldStripCombinedTeamPadding()
-                ? trimVisibleTrailingWhitespace(team)
-                : team;
+        StringBuilder sb = new StringBuilder(value == null ? "" : value);
+        for (PlayerTag tag : visibleTags) {
+            sb.append(' ').append(tag.getIcon());
         }
-        return joinCombinedTeamValue(team, value);
-    }
-
-    private String joinCombinedTeamValue(String team, String value) {
-        if (!shouldStripCombinedTeamPadding()) {
-            return team + value;
-        }
-
-        String trimmedTeam = trimVisibleTrailingWhitespace(team);
-        String trimmedValue = trimVisibleLeadingWhitespace(value);
-
-        if (trimmedTeam.isEmpty()) {
-            return trimmedValue;
-        }
-        if (trimmedValue.isEmpty()) {
-            return trimmedTeam;
-        }
-        return trimmedTeam + " " + trimmedValue;
-    }
-
-    private boolean shouldStripCombinedTeamPadding() {
-        return config.extendedTabStatsStripCombinedTeamPadding;
-    }
-
-    private String trimVisibleLeadingWhitespace(String value) {
-        if (value == null || value.isEmpty()) {
-            return "";
-        }
-
-        StringBuilder formattingPrefix = new StringBuilder();
-        int index = 0;
-        while (index < value.length()) {
-            char current = value.charAt(index);
-            if (current == '\u00A7' && index + 1 < value.length()) {
-                formattingPrefix.append(current).append(value.charAt(index + 1));
-                index += 2;
-                continue;
-            }
-            if (Character.isWhitespace(current)) {
-                index++;
-                continue;
-            }
-            break;
-        }
-
-        return formattingPrefix.append(value.substring(index)).toString();
-    }
-
-    private String trimVisibleTrailingWhitespace(String value) {
-        if (value == null || value.isEmpty()) {
-            return "";
-        }
-
-        int lastVisibleEnd = -1;
-        int index = 0;
-        while (index < value.length()) {
-            char current = value.charAt(index);
-            if (current == '\u00A7' && index + 1 < value.length()) {
-                index += 2;
-                continue;
-            }
-            if (!Character.isWhitespace(current)) {
-                lastVisibleEnd = index + 1;
-            }
-            index++;
-        }
-
-        if (lastVisibleEnd < 0) {
-            return "";
-        }
-
-        StringBuilder suffixFormatting = new StringBuilder();
-        index = lastVisibleEnd;
-        while (index < value.length()) {
-            char current = value.charAt(index);
-            if (current == '\u00A7' && index + 1 < value.length()) {
-                suffixFormatting.append(current).append(value.charAt(index + 1));
-                index += 2;
-                continue;
-            }
-            index++;
-        }
-
-        return value.substring(0, lastVisibleEnd) + suffixFormatting;
+        if (blacklisted) sb.append(" §8[§4LIST§8]");
+        if (annoylisted) sb.append(" §8[§3ANNOY§8]");
+        return sb.toString();
     }
 
     private String formatHeader(String label) {
         if (config.extendedTabStatsHeaders == 2 || label == null || label.isEmpty()) return "";
-        if (config.extendedTabStatsHeaders == 1) return label.replaceAll("(?i)§l", "") + "§r";
-        // Colour and reset codes also clear bold, including in server objective titles.
-        return "§l" + label.replaceAll("(?i)(§[0-9a-fr])", "$1§l") + "§r";
+        if (config.extendedTabStatsHeaders == 1) return STRIP_BOLD.matcher(label).replaceAll("") + "§r";
+        return "§l" + COLOR_OR_RESET.matcher(label).replaceAll("$1§l") + "§r";
     }
 
-    private String getHeaderLabel(StatScope scope, int column) {
-        if (column == 0 && shouldHideTeamHeaderInExtendedView()) {
-            return "";
-        }
-        String label = ExtendedTabStatsColumns.getHeaderLabel(scope, column);
+    private static String titleCaseLabel(String label) {
         switch (label) {
             case "TEAM": case "STARS": case "NAME": case "LEVEL": case "WINS":
             case "KILLS": case "BEDS": case "FINALS": case "TAGS": case "PING":
-                return label.charAt(0) + label.substring(1).toLowerCase(java.util.Locale.ROOT);
-            default: return label;
-        }
-    }
-
-    private int getMinimumColumnWidth(StatScope scope, int column) {
-        if (ExtendedTabStatsColumns.isHealthColumn(scope, column)) {
-            return 18;
-        }
-        if (ExtendedTabStatsColumns.isTagsColumn(scope, column)) {
-            return 20;
-        }
-
-        switch (column) {
-            case 0: // TEAM
-                return shouldHideTeamHeaderInExtendedView() ? 10 : 18;
-            case 1: // STARS / LEVEL
-                return 22;
-            case 2: // NAME
-                return shouldShowHeadsInExtendedView() ? 70 : 58;
-            default: // numeric stat columns
-                return 18;
-        }
-    }
-
-    private int getMaximumColumnWidth(StatScope scope, int column) {
-        StatDefinition stat = ExtendedTabStatsColumns.definition(scope, column);
-        if (stat == null) return 72;
-        return stat.maximumWidth() + (stat.style() == StatDefinition.Style.NAME && shouldShowHeadsInExtendedView() ? 10 : 0);
-    }
-
-    private boolean shouldShowHeadsInExtendedView() {
-        return config != null && config.extendedTabStatsShowHeads && VanillaHudTabIntegration.showHeads();
-    }
-
-    private boolean shouldHideTeamHeaderInExtendedView() {
-        return getTeamColumnMode() == TEAM_MODE_HIDE_HEADER;
-    }
-
-    private int getTeamColumnMode() {
-        if (config == null) {
-            return TEAM_MODE_OWN_COLUMN;
-        }
-        switch (config.extendedTabStatsTeamColumnMode) {
-            case 0:
-                return TEAM_MODE_COMBINE_STARS;
-            case 1:
-                return TEAM_MODE_OWN_COLUMN;
-            case 2:
-                return TEAM_MODE_HIDE_HEADER;
-            case 3:
-                return TEAM_MODE_COMBINE_NAME;
+                return label.charAt(0) + label.substring(1).toLowerCase(Locale.ROOT);
             default:
-                return TEAM_MODE_OWN_COLUMN;
+                return label;
         }
     }
 
-    private int getGapAfterColumn(List<Integer> columns, int index) {
-        if (
-            shouldHideTeamHeaderInExtendedView() &&
-            index >= 0 &&
-            index < columns.size() &&
-            columns.get(index) == 0
-        ) {
-            return TEAM_COLLAPSED_GAP;
-        }
-        return ExtendedTabStatsColumns.COLUMN_GAP;
-    }
-
-    private String getColumnValue(
-        NetworkPlayerInfo info,
-        int column,
-        StatScope scope
-    ) {
-        if (info == null || info.getGameProfile() == null) {
-            return "";
-        }
-
-        String playerName = info.getGameProfile().getName();
-        if (playerName == null || playerName.isEmpty()) {
-            return "";
-        }
-
-        if (ExtendedTabStatsColumns.isHealthColumn(scope, column)) {
-            return TabHealthValueResolver.getFormattedHealth(mc, info);
-        }
-
-        TabStats stats = Mellow.tabStats.get(playerName);
-        String resolvedRealName = Mellow.nickUtils == null
-            ? null
-            : Mellow.nickUtils.getResolvedRealNameForNick(playerName);
-        boolean isNicked =
-            Mellow.nickUtils != null && Mellow.nickUtils.isNicked(playerName);
-        if (resolvedRealName != null && Mellow.nickUtils != null) {
-            stats = Mellow.nickUtils.getResolvedTabStatsForNick(playerName, scope);
-        }
-
-        if (ExtendedTabStatsColumns.isTagsColumn(scope, column)) {
-            return buildTagsColumnValue(info, stats);
-        }
-        if (ExtendedTabStatsColumns.isPingColumn(scope, column)) {
-            return buildPingColumnValue(info);
-        }
-
-        String[] tabData = PlayerUtils.getTabDisplayName2(playerName);
-        String team = tabData != null && tabData.length > 0 ? tabData[0] : "";
-        String name = tabData != null && tabData.length > 1 ? tabData[1] : playerName;
-        String suffix = tabData != null && tabData.length > 2 ? tabData[2] : "";
-        String teamColor = PlayerUtils.getTeamColor(team);
-
-        StatDefinition definition = ExtendedTabStatsColumns.definition(scope, column);
-        if (definition == null) return "";
-        String value = getStatColumnValue(definition, team, name, suffix, teamColor, stats, isNicked, resolvedRealName, info);
-
-        if (column == 2 && shouldKeepTagsInName(scope)) {
-            value = appendTagSuffixes(value, stats);
-            value = appendListTags(value, info.getGameProfile().getId());
-        }
-
-        return value == null ? "" : value;
-    }
-
-    private String getStatColumnValue(StatDefinition definition, String team, String name,
-        String suffix, String teamColor, TabStats stats, boolean isNicked, String resolvedRealName,
-        NetworkPlayerInfo info) {
-        String value = definition.value(stats);
-        switch (definition.style()) {
-            case TEAM:
-                return team;
-            case NAME:
-                if (hasResolvedRealName(resolvedRealName)) return buildDenickedName(teamColor, name, suffix, resolvedRealName);
-                return TabNameFormatter.format(info, team, stats == null ? null : stats.getFormattedNameWithRank(),
-                    HypixelFeatures.getInstance().getGameSnapshot(), config.showRanksInGameTabStats, isNicked);
+    private static int minColumnWidth(StatDefinition def, boolean showHeads, boolean hideTeamHeader) {
+        switch (def.style()) {
+            case TEAM: return hideTeamHeader ? 10 : 18;
+            case NAME: return showHeads ? 70 : 58;
             case BEDWARS_STARS:
-            case BADGE:
-                if (isNicked && (value == null || value.isEmpty())) return getNickLabel();
-                if (value == null || value.isEmpty()) return "";
-                return definition.style() == StatDefinition.Style.BEDWARS_STARS
-                    ? formatStarsForTab(value, config.showStarsWithBrackets) : value + "§r";
-            case TITLE:
-                if (isNicked && (value == null || value.isEmpty())) return getNickLabel();
-                return getExtendedStatValue(stats, value, isNicked);
-            case BEDWARS_WINSTREAK:
-                return buildBedwarsWinstreakValue(stats, isNicked, info);
-            default:
-                // Build Battle's title uses the same missing-stat rendering as numeric columns.
-                return getExtendedStatValue(stats, value, isNicked);
+            case BADGE: return 22;
+            case TAGS: return 20;
+            default: return 18;
         }
     }
 
-    private String appendListTags(String value, UUID playerUUID) {
-        String safe = value == null ? "" : value;
-        if (playerUUID == null) {
-            return safe;
-        }
-
-        if (
-            Mellow.blacklistManager != null &&
-            Mellow.blacklistManager.isBlacklisted(playerUUID)
-        ) {
-            safe += " §8[§4LIST§8]";
-        }
-        if (
-            Mellow.annoylistManager != null &&
-            Mellow.annoylistManager.isAnnoylisted(playerUUID)
-        ) {
-            safe += " §8[§3ANNOY§8]";
-        }
-
-        return safe;
+    private static boolean isCentered(StatDefinition def) {
+        return def.style() == StatDefinition.Style.TAGS || def.style() == StatDefinition.Style.PING;
     }
 
-    private String appendTagSuffixes(String value, TabStats stats) {
-        if (stats == null) {
-            return value;
+    private static boolean isRightAligned(StatDefinition def, int colIndex, int combineTargetIndex) {
+        if (colIndex == combineTargetIndex) return false;
+        StatDefinition.Style style = def.style();
+        return style != StatDefinition.Style.TEAM && style != StatDefinition.Style.NAME && style != StatDefinition.Style.TAGS;
+    }
+
+    private static int indexOfStyle(List<StatDefinition> defs, StatDefinition.Style style) {
+        for (int i = 0; i < defs.size(); i++) {
+            if (defs.get(i).style() == style) return i;
         }
+        return -1;
+    }
 
-        String safe = value == null ? "" : value;
+    private static int findCombineTarget(List<StatDefinition> defs, int teamIdx, boolean preferBadge) {
+        for (int i = 0; i < defs.size(); i++) {
+            if (i == teamIdx) continue;
+            StatDefinition.Style s = defs.get(i).style();
+            if (preferBadge ? (s == StatDefinition.Style.BEDWARS_STARS || s == StatDefinition.Style.BADGE)
+                            : s == StatDefinition.Style.NAME) {
+                return i;
+            }
+        }
+        for (int i = teamIdx + 1; i < defs.size(); i++) {
+            if (defs.get(i).style() != StatDefinition.Style.TEAM) return i;
+        }
+        for (int i = 0; i < defs.size(); i++) {
+            if (i != teamIdx && defs.get(i).style() != StatDefinition.Style.TEAM) return i;
+        }
+        return -1;
+    }
 
-        for (PlayerTag tag : TagPolicy.visible(stats.getTags(), Mellow.config))
-            safe += " " + tag.getIcon();
+    private static String combineTeamValue(String team, String value, boolean stripPadding) {
+        if (value == null || value.isEmpty()) {
+            return stripPadding ? trimVisibleTrailing(team) : team;
+        }
+        if (!stripPadding) {
+            return team + value;
+        }
+        String t = trimVisibleTrailing(team);
+        String v = trimVisibleLeading(value);
+        if (t.isEmpty()) return v;
+        if (v.isEmpty()) return t;
+        return t + " " + v;
+    }
 
-        return safe;
+    private static String trimVisibleLeading(String value) {
+        StringBuilder prefix = new StringBuilder();
+        int i = 0;
+        while (i < value.length()) {
+            char c = value.charAt(i);
+            if (c == '§' && i + 1 < value.length()) {
+                prefix.append(c).append(value.charAt(i + 1));
+                i += 2;
+            } else if (Character.isWhitespace(c)) {
+                i++;
+            } else {
+                break;
+            }
+        }
+        return prefix.append(value, i, value.length()).toString();
+    }
+
+    private static String trimVisibleTrailing(String value) {
+        int lastVisibleEnd = -1;
+        for (int i = 0; i < value.length(); i++) {
+            char c = value.charAt(i);
+            if (c == '§' && i + 1 < value.length()) {
+                i++;
+            } else if (!Character.isWhitespace(c)) {
+                lastVisibleEnd = i + 1;
+            }
+        }
+        if (lastVisibleEnd < 0) return "";
+        StringBuilder suffix = new StringBuilder();
+        for (int i = lastVisibleEnd; i < value.length(); i++) {
+            char c = value.charAt(i);
+            if (c == '§' && i + 1 < value.length()) {
+                suffix.append(c).append(value.charAt(++i));
+            }
+        }
+        return value.substring(0, lastVisibleEnd) + suffix;
+    }
+
+    private static String fitToWidth(String value, int width, FontRenderer font) {
+        if (value == null || value.isEmpty()) return "";
+        if (font.getStringWidth(value) <= width) return value;
+        String suffix = "§7...";
+        String trimmed = font.trimStringToWidth(value, Math.max(0, width - font.getStringWidth(suffix)));
+        return trimmed == null || trimmed.isEmpty() ? "" : trimmed + suffix;
     }
 
     private boolean hasRowBackgrounds() {
@@ -929,278 +833,33 @@ public class ExtendedStatsTabOverlay extends Gui {
         return hasRowBackgrounds() ? 12 : ENTRY_HEIGHT;
     }
 
-    private int getRowBackground(NetworkPlayerInfo info) {
-        if (
-            Mellow.config != null &&
-            Mellow.config.highlightTaggedPlayers &&
-            isPlayerTagged(info)
-        ) {
-            return 0x40550000;
-        }
-        return hasRowBackgrounds() ? 0x20FFFFFF : 0;
+    private boolean shouldShowHeads() {
+        return config != null && config.extendedTabStatsShowHeads && VanillaHudTabIntegration.showHeads();
     }
 
-    private boolean isPlayerTagged(NetworkPlayerInfo info) {
-        if (info == null || info.getGameProfile() == null) {
-            return false;
+    private int getTeamColumnMode() {
+        if (config == null) return TEAM_MODE_OWN_COLUMN;
+        switch (config.extendedTabStatsTeamColumnMode) {
+            case 0: return TEAM_MODE_COMBINE_STARS;
+            case 2: return TEAM_MODE_HIDE_HEADER;
+            case 3: return TEAM_MODE_COMBINE_NAME;
+            default: return TEAM_MODE_OWN_COLUMN;
         }
-
-        String playerName = info.getGameProfile().getName();
-        if (playerName != null) {
-            TabStats stats = Mellow.tabStats.get(playerName);
-            if (stats != null && !TagPolicy.visible(stats.getTags(), Mellow.config).isEmpty()) {
-                return true;
-            }
-        }
-
-        UUID playerUuid = info.getGameProfile().getId();
-        if (playerUuid == null) {
-            return false;
-        }
-        if (
-            Mellow.blacklistManager != null &&
-            Mellow.blacklistManager.isBlacklisted(playerUuid)
-        ) {
-            return true;
-        }
-        return (
-            Mellow.annoylistManager != null &&
-            Mellow.annoylistManager.isAnnoylisted(playerUuid)
-        );
     }
 
-    private String buildTagsColumnValue(NetworkPlayerInfo info, TabStats stats) {
-        StringBuilder builder = new StringBuilder();
-        UUID playerUuid =
-            info == null || info.getGameProfile() == null
-                ? null
-                : info.getGameProfile().getId();
-
-        if (
-            playerUuid != null &&
-            Mellow.blacklistManager != null &&
-            Mellow.blacklistManager.isBlacklisted(playerUuid)
-        ) {
-            builder.append("§8[§4BL§8]§r");
-        }
-        if (
-            playerUuid != null &&
-            Mellow.annoylistManager != null &&
-            Mellow.annoylistManager.isAnnoylisted(playerUuid)
-        ) {
-            if (builder.length() > 0) {
-                builder.append(" ");
-            }
-            builder.append("§8[§3AL§8]§r");
-        }
-
-        if (stats != null) {
-            for (PlayerTag tag : TagPolicy.visible(stats.getTags(), Mellow.config)) {
-                if (builder.length() > 0) builder.append(" ");
-                builder.append(tag.getIcon());
-            }
-        }
-
-        return builder.toString();
+    private static String getNickLabel() {
+        return Mellow.config != null && Mellow.config.showNickWithBrackets ? "§5[§lNICK§r§5]§r" : "§5§lNICK§r";
     }
 
-    private String buildPingColumnValue(NetworkPlayerInfo info) {
-        if (
-            Mellow.config == null ||
-            info == null ||
-            info.getGameProfile() == null ||
-            info.getGameProfile().getId() == null
-        ) {
-            return "";
-        }
-
-        int ping = info.getResponseTime();
-        if (ping <= 1 || ping >= 999) {
-            return "§7?";
-        }
-        if (ping < 50) {
-            return "§a" + ping;
-        }
-        if (ping < 100) {
-            return "§e" + ping;
-        }
-        if (ping < 200) {
-            return "§6" + ping;
-        }
-        return "§c" + ping;
-    }
-
-    private String buildBedwarsWinstreakValue(
-        TabStats stats,
-        boolean isNicked,
-        NetworkPlayerInfo info
-    ) {
-        String visible = getExtendedStatValue(
-            stats,
-            stats != null ? stats.getWinstreak() : null,
-            isNicked
-        );
-        if (!shouldUseHiddenWinstreakFallback(visible, info)) {
-            return visible;
-        }
-
-        int auroraWinstreak = Mellow.auroraWinstreakService.getMatchWinstreak(
-            info.getGameProfile().getId().toString().replace("-", "")
-        );
-        if (auroraWinstreak < 0) {
-            return visible;
-        }
-        return FormattingUtils.formatBedwarsWinstreakWithColor(auroraWinstreak);
-    }
-
-    private boolean shouldUseHiddenWinstreakFallback(
-        String visible,
-        NetworkPlayerInfo info
-    ) {
-        return (
-            Mellow.config != null &&
-            Mellow.config.showHiddenWinstreaks &&
-            Mellow.auroraWinstreakService != null &&
-            info != null &&
-            info.getGameProfile() != null &&
-            info.getGameProfile().getId() != null &&
-            isHiddenOrEmptyWinstreak(visible)
-        );
-    }
-
-    private boolean isHiddenOrEmptyWinstreak(String value) {
-        return FormattingUtils.isHiddenOrEmptyWinstreakDisplay(value);
-    }
-
-    private UUID getTrustedPlayerUuid(NetworkPlayerInfo info) {
-        if (
-            info == null ||
-            info.getGameProfile() == null ||
-            info.getGameProfile().getId() == null ||
-            PlayerUtils.isObfuscatedTabEntry(info)
-        ) {
-            return null;
-        }
-
-        UUID playerUuid = info.getGameProfile().getId();
-        return playerUuid.version() == 4 ? playerUuid : null;
-    }
-
-    private boolean shouldKeepTagsInName(StatScope scope) {
-        if (Mellow.config == null) {
-            return true;
-        }
-        return !ExtendedTabStatsColumns
-            .getConfiguredColumns(scope, Mellow.config)
-            .contains(ExtendedTabStatsColumns.getTagsColumnIndex(scope));
-    }
-
-    private boolean isCenterAlignedColumn(StatScope scope, int column) {
-        return (
-            ExtendedTabStatsColumns.isTagsColumn(scope, column) ||
-            ExtendedTabStatsColumns.isPingColumn(scope, column)
-        );
-    }
-
-    private String getNickLabel() {
-        if (Mellow.config.showNickWithBrackets) {
-            return "§5[§lNICK§r§5]§r";
-        }
-        return "§5§lNICK§r";
-    }
-
-    private boolean hasResolvedRealName(String resolvedRealName) {
-        return resolvedRealName != null && !resolvedRealName.trim().isEmpty();
-    }
-
-    private String buildDenickedName(
-        String teamColor,
-        String nickName,
-        String suffix,
-        String resolvedRealName
-    ) {
-        return (
-            "§r" +
-            teamColor +
-            nickName +
-            suffix +
-            " §7(" +
-            resolvedRealName +
-            "§7)"
-        );
-    }
-
-    private String safe(String value) {
-        return value == null ? "" : value;
-    }
-
-    private String getExtendedStatValue(TabStats stats, String value, boolean isNicked) {
-        String safeValue = safe(value);
-        if (!safeValue.isEmpty()) {
-            return safeValue;
-        }
-
-        // Show explicit placeholders only for unresolved nicked players in extended tab columns.
-        if (isNicked && stats == null) {
-            return "-";
-        }
-
-        return "";
-    }
-
-    private String formatStarsForTab(String stars, boolean withBrackets) {
-        if (stars == null || stars.isEmpty()) {
-            return "";
-        }
-
-        String result;
-        if (withBrackets) {
-            result = hasOuterBrackets(stars) ? stars : "§7[" + stars + "§7]";
-        } else {
-            result = stripOuterBrackets(stars);
-        }
-        return result + "§r";
-    }
-
-    private String stripOuterBrackets(String value) {
-        if (!hasOuterBrackets(value)) {
-            return value;
-        }
-
-        int open = value.indexOf('[');
-        int close = value.lastIndexOf(']');
-        if (open >= 0 && close > open) {
-            return (
-                value.substring(0, open) +
-                value.substring(open + 1, close) +
-                value.substring(close + 1)
-            );
-        }
-        return value;
-    }
-
-    private boolean hasOuterBrackets(String value) {
-        String plain = value.replaceAll("§.", "");
-        return plain.startsWith("[") && plain.endsWith("]");
-    }
-
-    private static class PlayerComparator implements java.util.Comparator<NetworkPlayerInfo> {
-
+    private static final class PlayerComparator implements Comparator<NetworkPlayerInfo> {
         @Override
         public int compare(NetworkPlayerInfo first, NetworkPlayerInfo second) {
-            ScorePlayerTeam firstTeam = first.getPlayerTeam();
-            ScorePlayerTeam secondTeam = second.getPlayerTeam();
-
-            return ComparisonChain
-                .start()
-                .compareTrueFirst(
-                    first.getGameType() != WorldSettings.GameType.SPECTATOR,
-                    second.getGameType() != WorldSettings.GameType.SPECTATOR
-                )
-                .compare(
-                    firstTeam != null ? firstTeam.getRegisteredName() : "",
-                    secondTeam != null ? secondTeam.getRegisteredName() : ""
-                )
+            ScorePlayerTeam t1 = first.getPlayerTeam();
+            ScorePlayerTeam t2 = second.getPlayerTeam();
+            return ComparisonChain.start()
+                .compareTrueFirst(first.getGameType() != WorldSettings.GameType.SPECTATOR,
+                    second.getGameType() != WorldSettings.GameType.SPECTATOR)
+                .compare(t1 != null ? t1.getRegisteredName() : "", t2 != null ? t2.getRegisteredName() : "")
                 .compare(first.getGameProfile().getName(), second.getGameProfile().getName())
                 .result();
         }

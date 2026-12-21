@@ -1,7 +1,7 @@
 package com.roxiun.mellow.feature.stats.tab;
 
 import com.roxiun.mellow.Mellow;
-import com.roxiun.mellow.api.hypixel.HypixelFeatures;
+import com.roxiun.mellow.gamestate.HypixelFeatures;
 import com.roxiun.mellow.stats.StatScope;
 import com.roxiun.mellow.feature.stats.StatScopeResolver;
 import com.roxiun.mellow.gamestate.GameSnapshot;

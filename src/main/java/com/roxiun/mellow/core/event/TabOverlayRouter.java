@@ -1,23 +1,25 @@
 package com.roxiun.mellow.core.event;
 
-import com.roxiun.mellow.api.hypixel.HypixelFeatures;
-import com.roxiun.mellow.stats.StatScope;
 import com.roxiun.mellow.config.MellowOneConfig;
 import com.roxiun.mellow.feature.stats.tab.ExtendedStatsTabOverlay;
 import com.roxiun.mellow.feature.stats.tab.ExtendedTabStatsMode;
-import com.roxiun.mellow.gamestate.GameSnapshot;
-import net.minecraft.client.Minecraft;
 import com.roxiun.mellow.feature.stats.tab.VanillaHudTabIntegration;
-
+import com.roxiun.mellow.gamestate.GameSnapshot;
+import com.roxiun.mellow.gamestate.HypixelFeatures;
+import com.roxiun.mellow.stats.StatScope;
+import net.minecraft.client.Minecraft;
 //? if ornithe {
-import org.polyfrost.oneconfig.api.event.v1.invoke.impl.Subscribe;
+import com.roxiun.mellow.platform.event.MouseEvent;
 import org.polyfrost.oneconfig.api.event.v1.events.TickEvent;
+import org.polyfrost.oneconfig.api.event.v1.invoke.impl.Subscribe;
 //?} else {
-/*import net.minecraftforge.fml.common.eventhandler.SubscribeEvent;
+/*import net.minecraftforge.client.event.MouseEvent;
+import net.minecraftforge.fml.common.eventhandler.SubscribeEvent;
 import net.minecraftforge.fml.common.gameevent.TickEvent;
 *///?}
 
-public class TabOverlayRouter {
+/** Coordinates extended tab overlay lifecycle, double-tap pin state, and mouse-wheel scrolling. */
+public final class TabOverlayRouter {
 
     private static final long DOUBLE_TAP_WINDOW_MS = 300L;
     private static final long MAX_TAP_HOLD_MS = 180L;
@@ -61,7 +63,6 @@ public class TabOverlayRouter {
     public void onClientTick(TickEvent.ClientTickEvent event) {
         if (event.phase != TickEvent.Phase.END) return;
     *///?}
-
         boolean tabDown = isTabKeyDown();
         StatScope scope = ExtendedTabStatsMode.resolveScope();
         if (!isExtendedModeActive(scope)) {
@@ -70,8 +71,6 @@ public class TabOverlayRouter {
             tabWasDown = tabDown;
             return;
         }
-
-        // VanillaHUD toggle mode already owns persistence; do not run two toggles.
         if (VanillaHudTabIntegration.usesToggle()) {
             clearDoubleTapState();
             tabWasDown = tabDown;
@@ -82,15 +81,37 @@ public class TabOverlayRouter {
         }
 
         long now = System.currentTimeMillis();
-        clearStaleTapIfNeeded(now);
-
+        if (pendingTapReleaseAtMs != NO_TIME && now - pendingTapReleaseAtMs > DOUBLE_TAP_WINDOW_MS) {
+            pendingTapReleaseAtMs = NO_TIME;
+        }
         if (!tabWasDown && tabDown) {
-            onTabPressed(now);
+            tabPressStartedAtMs = now;
+            if (pinnedByDoubleTap) {
+                pinnedByDoubleTap = false;
+                pendingTapReleaseAtMs = NO_TIME;
+            }
         } else if (tabWasDown && !tabDown) {
             onTabReleased(now);
         }
-
         tabWasDown = tabDown;
+    }
+
+    //? if ornithe {
+    @Subscribe
+    //?} else {
+    /*@SubscribeEvent
+    *///?}
+    public void onMouse(MouseEvent event) {
+        if (event.dwheel == 0 || mc == null || mc.currentScreen != null || mc.gameSettings == null) {
+            return;
+        }
+        if (!isTabOverlayInputActive() || mc.getNetHandler() == null || mc.getNetHandler().getPlayerInfoMap() == null) {
+            return;
+        }
+        ExtendedStatsTabOverlay current = getOverlay();
+        if (current != null && current.handleMouseWheel(event.dwheel)) {
+            event.setCanceled(true);
+        }
     }
 
     public boolean isExtendedModeActive() {
@@ -109,116 +130,58 @@ public class TabOverlayRouter {
     }
 
     private boolean isExtendedModeActive(StatScope scope) {
-        return (
-            config != null &&
-            config.tabStats &&
-            config.extendedTabStatsView &&
-            scope != null &&
-            mc != null &&
-            mc.thePlayer != null &&
-            mc.theWorld != null
-        );
+        return config != null
+            && config.tabStats
+            && config.extendedTabStatsView
+            && scope != null
+            && mc != null
+            && mc.thePlayer != null
+            && mc.theWorld != null;
     }
 
     private boolean shouldResetScroll(StatScope scope) {
-        long sessionId = getSessionId();
-        int dimensionId = getDimensionId();
-
-        boolean shouldReset =
-            !wasActiveLastFrame ||
-            scope != lastScope ||
-            sessionId != lastSessionId ||
-            dimensionId != lastDimensionId;
-
+        GameSnapshot snapshot = HypixelFeatures.getInstance().getGameSnapshot();
+        long sessionId = snapshot == null ? Long.MIN_VALUE : snapshot.getSessionId();
+        int dimensionId = (mc == null || mc.theWorld == null || mc.theWorld.provider == null)
+            ? Integer.MIN_VALUE : mc.theWorld.provider.getDimensionId();
+        boolean reset = !wasActiveLastFrame || scope != lastScope
+            || sessionId != lastSessionId || dimensionId != lastDimensionId;
         wasActiveLastFrame = true;
         lastScope = scope;
         lastSessionId = sessionId;
         lastDimensionId = dimensionId;
-        return shouldReset;
+        return reset;
     }
 
     private void resetIfNeeded() {
-        if (!wasActiveLastFrame) {
-            return;
-        }
-
+        if (!wasActiveLastFrame) return;
         ExtendedStatsTabOverlay statsOverlay = getOverlay();
-        if (statsOverlay != null) {
-            statsOverlay.resetScroll();
-        }
-
+        if (statsOverlay != null) statsOverlay.resetScroll();
         wasActiveLastFrame = false;
         lastScope = null;
         lastSessionId = Long.MIN_VALUE;
         lastDimensionId = Integer.MIN_VALUE;
     }
 
-    private void onTabPressed(long now) {
-        tabPressStartedAtMs = now;
-        if (pinnedByDoubleTap) {
-            pinnedByDoubleTap = false;
-            clearTapSequence();
-            return;
-        }
-    }
-
     private void onTabReleased(long now) {
-        if (config == null || !config.extendedTabStatsDoubleTapPin) {
-            clearTapSequence();
-            tabPressStartedAtMs = NO_TIME;
-            return;
-        }
-        long holdDurationMs = tabPressStartedAtMs == NO_TIME
-            ? Long.MAX_VALUE
-            : now - tabPressStartedAtMs;
+        long holdMs = tabPressStartedAtMs == NO_TIME ? Long.MAX_VALUE : now - tabPressStartedAtMs;
         tabPressStartedAtMs = NO_TIME;
-
-        if (holdDurationMs > MAX_TAP_HOLD_MS) {
-            clearTapSequence();
-            return;
-        }
-
-        if (
-            pendingTapReleaseAtMs != NO_TIME &&
-            now - pendingTapReleaseAtMs <= DOUBLE_TAP_WINDOW_MS
-        ) {
-            pinnedByDoubleTap = true;
-            clearTapSequence();
-            return;
-        }
-
-        pendingTapReleaseAtMs = now;
-    }
-
-    private void clearStaleTapIfNeeded(long now) {
-        if (
-            pendingTapReleaseAtMs != NO_TIME &&
-            now - pendingTapReleaseAtMs > DOUBLE_TAP_WINDOW_MS
-        ) {
+        if (config == null || !config.extendedTabStatsDoubleTapPin || holdMs > MAX_TAP_HOLD_MS) {
             pendingTapReleaseAtMs = NO_TIME;
+            return;
         }
-    }
-
-    private void clearTapSequence() {
-        pendingTapReleaseAtMs = NO_TIME;
+        if (pendingTapReleaseAtMs != NO_TIME && now - pendingTapReleaseAtMs <= DOUBLE_TAP_WINDOW_MS) {
+            pinnedByDoubleTap = true;
+            pendingTapReleaseAtMs = NO_TIME;
+        } else {
+            pendingTapReleaseAtMs = now;
+        }
     }
 
     private void clearDoubleTapState() {
         pinnedByDoubleTap = false;
         tabPressStartedAtMs = NO_TIME;
-        clearTapSequence();
-    }
-
-    private long getSessionId() {
-        GameSnapshot snapshot = HypixelFeatures.getInstance().getGameSnapshot();
-        return snapshot == null ? Long.MIN_VALUE : snapshot.getSessionId();
-    }
-
-    private int getDimensionId() {
-        if (mc == null || mc.theWorld == null || mc.theWorld.provider == null) {
-            return Integer.MIN_VALUE;
-        }
-        return mc.theWorld.provider.getDimensionId();
+        pendingTapReleaseAtMs = NO_TIME;
     }
 
     //? if forge {
@@ -227,18 +190,14 @@ public class TabOverlayRouter {
         return code < 0 ? org.lwjgl.input.Mouse.isButtonDown(code + 100)
             : code > 0 && org.lwjgl.input.Keyboard.isKeyDown(code);
     }
-
     *///?}
+
     private boolean isTabKeyDown() {
-        return (
-            mc != null &&
-            mc.gameSettings != null &&
-            mc.gameSettings.keyBindPlayerList != null &&
+        return mc != null && mc.gameSettings != null && mc.gameSettings.keyBindPlayerList != null
             //? if ornithe {
-            mc.gameSettings.keyBindPlayerList.isKeyDown()
+            && mc.gameSettings.keyBindPlayerList.isKeyDown();
             //?} else {
-            /*physicalTabDown()
+            /*&& physicalTabDown();
             *///?}
-        );
     }
 }

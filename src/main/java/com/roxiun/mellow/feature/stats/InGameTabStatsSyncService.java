@@ -1,25 +1,25 @@
 package com.roxiun.mellow.feature.stats;
 
-import com.roxiun.mellow.feature.tags.TagPolicy;
+import com.roxiun.mellow.cache.TabStats;
 import com.roxiun.mellow.config.MellowOneConfig;
-import com.roxiun.mellow.data.TabStats;
-import com.roxiun.mellow.stats.GameDefinition;
 import com.roxiun.mellow.feature.nicks.NickUtils;
+import com.roxiun.mellow.feature.tags.TagPolicy;
 import com.roxiun.mellow.gamestate.GameSnapshot;
-import com.roxiun.mellow.util.player.PlayerUtils;
+import com.roxiun.mellow.stats.GameDefinition;
+import com.roxiun.mellow.util.PlayerUtils;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.network.NetworkPlayerInfo;
 
-public class InGameTabStatsSyncService {
+/** Periodically scans visible tab players during live matches and dispatches stats/tag fetches. */
+public final class InGameTabStatsSyncService {
 
-    private long sessionId = -1;
-    private String settings = "";
     private static final long SCAN_INTERVAL_MS = 1_500L;
 
     private final Minecraft mc = Minecraft.getMinecraft();
@@ -28,9 +28,18 @@ public class InGameTabStatsSyncService {
     private final MellowOneConfig config;
     private final Map<String, TabStats> tabStats;
 
+    private long sessionId = -1L;
+    private int lastProvider = Integer.MIN_VALUE;
+    private String lastHypixelKey = "";
+    private String lastTagSettings = "";
+    private boolean lastTabStats;
+    private boolean lastPrintStats;
+    private boolean lastPrintBlacklistTags;
+    private boolean settingsInitialized;
+
     private boolean inSupportedMatch;
     private long lastScanMillis;
-    private GameSnapshot currentSnapshot;
+    private volatile GameSnapshot currentSnapshot;
     private GameDefinition<?> statsGame;
     private String statsMode;
 
@@ -46,32 +55,28 @@ public class InGameTabStatsSyncService {
         this.tabStats = tabStats;
     }
 
-    public synchronized void onSnapshotUpdate(GameSnapshot snapshot) {
+    public void onSnapshotUpdate(GameSnapshot snapshot) {
         if (snapshot != null && sessionId != snapshot.getSessionId()) {
             sessionId = snapshot.getSessionId();
             tabStats.clear();
             resetTracking();
         }
-        String nextSettings = config.statsProvider + "|" + config.hypixelApiKey + "|" + TagPolicy.settingsKey(config)
-            + "|" + config.tabStats + "|" + config.printStats + "|" + config.printBlacklistTags;
-        if (!settings.equals(nextSettings)) {
-            settings = nextSettings;
+        if (config != null && settingsChanged()) {
             statsChecker.resetLookups();
             tabStats.clear();
             lastScanMillis = 0L;
         }
         // A late API packet may replace a provisional scoreboard selection in the same world.
-        if (snapshot != null && (statsGame != snapshot.getStatsGame()
-            || !java.util.Objects.equals(statsMode, snapshot.getStatsMode()))) {
+        if (snapshot != null && (statsGame != snapshot.getStatsGame() || !Objects.equals(statsMode, snapshot.getStatsMode()))) {
             statsGame = snapshot.getStatsGame();
             statsMode = snapshot.getStatsMode();
             statsChecker.resetLookups();
             tabStats.clear();
             lastScanMillis = 0L;
         }
+
         currentSnapshot = snapshot;
-        boolean supportedNow = isSupportedMatch(snapshot);
-        if (!supportedNow) {
+        if (!isSupportedMatch(snapshot)) {
             if (inSupportedMatch) {
                 tabStats.clear();
                 resetTracking();
@@ -79,96 +84,89 @@ public class InGameTabStatsSyncService {
             return;
         }
 
-        long now = System.currentTimeMillis();
         if (!inSupportedMatch) {
             inSupportedMatch = true;
             lastScanMillis = 0L;
             statsChecker.resetInGameMatchWarningState();
-
             runScan(true, false);
             return;
         }
 
-        if (now - lastScanMillis < SCAN_INTERVAL_MS) {
-            return;
+        if (System.currentTimeMillis() - lastScanMillis >= SCAN_INTERVAL_MS) {
+            runScan(false, false);
         }
+    }
 
-        runScan(false, false);
+    private boolean settingsChanged() {
+        boolean changed = !settingsInitialized
+            || lastProvider != config.statsProvider
+            || lastTabStats != config.tabStats
+            || lastPrintStats != config.printStats
+            || lastPrintBlacklistTags != config.printBlacklistTags
+            || !Objects.equals(lastHypixelKey, config.hypixelApiKey);
+        String tagSettings = TagPolicy.settingsKey(config);
+        if (!changed && !Objects.equals(lastTagSettings, tagSettings)) {
+            changed = true;
+        }
+        if (changed) {
+            settingsInitialized = true;
+            lastProvider = config.statsProvider;
+            lastHypixelKey = config.hypixelApiKey;
+            lastTagSettings = tagSettings;
+            lastTabStats = config.tabStats;
+            lastPrintStats = config.printStats;
+            lastPrintBlacklistTags = config.printBlacklistTags;
+        }
+        return changed;
     }
 
     public boolean isSupportedMatch(GameSnapshot snapshot) {
         return StatScopeResolver.isSupportedStatsSession(snapshot);
     }
 
-    public synchronized GameSnapshot getCurrentSnapshot() {
+    public GameSnapshot getCurrentSnapshot() {
         return currentSnapshot;
     }
 
     private void runScan(boolean clearBeforeFetch, boolean forceRefresh) {
         lastScanMillis = System.currentTimeMillis();
-        boolean shouldScanForWarnings =
-            config != null && statsChecker.shouldScanForInGameWarnings();
-        if (config == null || (!config.tabStats && !config.printStats && !shouldScanForWarnings)) {
-            if (clearBeforeFetch) {
-                tabStats.clear();
-            }
+        if (config == null || (!config.tabStats && !config.printStats && !statsChecker.shouldScanForInGameWarnings())) {
+            if (clearBeforeFetch) tabStats.clear();
             return;
         }
-
         List<String> tabPlayers = getTabPlayerNames();
         if (!tabPlayers.isEmpty()) {
             nickUtils.updateNickedPlayers(tabPlayers);
         }
-
-        List<String> pendingPlayers = new ArrayList<>();
-        for (String playerName : tabPlayers) {
-            if (playerName == null || playerName.isEmpty()) {
-                continue;
-            }
-
-            String normalized = playerName.toLowerCase(Locale.ROOT);
-
-            pendingPlayers.add(playerName);
-        }
-
-        statsChecker.fetchTabStatsForPlayers(
-            pendingPlayers,
-            clearBeforeFetch,
-            forceRefresh
-        );
+        statsChecker.fetchTabStatsForPlayers(tabPlayers, clearBeforeFetch, forceRefresh);
     }
 
     private List<String> getTabPlayerNames() {
         if (mc.getNetHandler() == null || mc.getNetHandler().getPlayerInfoMap() == null) {
-            return new ArrayList<>();
+            return Collections.emptyList();
         }
-
         Set<String> unique = new LinkedHashSet<>();
         for (NetworkPlayerInfo info : mc.getNetHandler().getPlayerInfoMap()) {
-            if (info == null || info.getGameProfile() == null) {
+            if (info == null || info.getGameProfile() == null || PlayerUtils.isObfuscatedTabEntry(info)) {
                 continue;
             }
-            if (PlayerUtils.isObfuscatedTabEntry(info)) {
-                continue;
-            }
-
             String name = info.getGameProfile().getName();
-            if (name == null || name.trim().isEmpty()) {
-                continue;
+            if (name != null && !name.trim().isEmpty()) {
+                unique.add(name);
             }
-            unique.add(name);
         }
-
-        return new ArrayList<>(unique);
+        return unique.isEmpty() ? Collections.emptyList() : new ArrayList<>(unique);
     }
 
-    public synchronized void forceRefresh() {
+    public void forceRefresh() {
         if (currentSnapshot != null && isSupportedMatch(currentSnapshot)) {
             runScan(false, true);
         }
     }
 
-    public synchronized void clear() { resetTracking(); }
+    public void clear() {
+        resetTracking();
+    }
 
     private void resetTracking() {
         inSupportedMatch = false;

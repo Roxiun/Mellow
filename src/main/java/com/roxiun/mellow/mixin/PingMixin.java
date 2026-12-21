@@ -1,10 +1,13 @@
 package com.roxiun.mellow.mixin;
 
+import com.mojang.authlib.GameProfile;
 import com.roxiun.mellow.Mellow;
-import com.roxiun.mellow.api.hypixel.HypixelFeatures;
-import com.roxiun.mellow.gamestate.GameSnapshot;
-import com.roxiun.mellow.util.player.PlayerUtils;
-import com.roxiun.mellow.util.ping.PingProviderUtils;
+import com.roxiun.mellow.config.MellowOneConfig;
+import com.roxiun.mellow.gamestate.HypixelFeatures;
+import com.roxiun.mellow.util.PingProviderUtils;
+import com.roxiun.mellow.util.PlayerUtils;
+import com.roxiun.mellow.util.UUIDUtils;
+import java.util.UUID;
 import net.minecraft.client.network.NetworkPlayerInfo;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
@@ -20,76 +23,45 @@ public class PingMixin {
 
     @Inject(method = "getResponseTime", at = @At("HEAD"), cancellable = true)
     private void onGetResponseTime(CallbackInfoReturnable<Integer> cir) {
+        MellowOneConfig config = Mellow.config;
+        if (config == null) {
+            return;
+        }
+        // Only substitute external ping when vanilla has no valid measurement.
         int original = this.responseTime;
-        NetworkPlayerInfo info = (NetworkPlayerInfo) (Object) this;
-
-        if (
-            info == null ||
-            info.getGameProfile() == null ||
-            info.getGameProfile().getId() == null ||
-            PlayerUtils.isObfuscatedTabEntry(info)
-        ) {
-            cir.setReturnValue(original);
+        if (original > 1 && original < 999) {
             return;
         }
 
-        String playerName = info.getGameProfile().getName();
-        if (Mellow.nickUtils != null && Mellow.nickUtils.isNicked(playerName)) {
-            cir.setReturnValue(original);
-            return;
-        }
-
-        GameSnapshot snapshot = HypixelFeatures.getInstance().getGameSnapshot();
-        if (
-            Mellow.config == null ||
-            !PingProviderUtils.canUseExternalPing(snapshot)
-        ) {
-            cir.setReturnValue(original);
-            return;
-        }
-
-        String uuid = info.getGameProfile().getId().toString();
-        boolean hasValidVanillaPing = original > 1 && original < 999;
-
-        boolean useLuna = PingProviderUtils.shouldUseLuna(Mellow.config);
-        boolean useAurora = PingProviderUtils.shouldUseAurora(Mellow.config);
-
+        boolean useAurora = PingProviderUtils.shouldUseAurora(config);
+        boolean useLuna = !useAurora && PingProviderUtils.shouldUseLuna(config);
         if (!useAurora && !useLuna) {
-            cir.setReturnValue(original);
+            return;
+        }
+        if (!PingProviderUtils.canUseExternalPing(HypixelFeatures.getInstance().getGameSnapshot())) {
             return;
         }
 
+        NetworkPlayerInfo info = (NetworkPlayerInfo) (Object) this;
+        GameProfile profile = info.getGameProfile();
+        UUID uuid = profile == null ? null : profile.getId();
+        if (uuid == null || PlayerUtils.isObfuscatedTabEntry(info)) {
+            return;
+        }
+        if (Mellow.nickUtils != null && Mellow.nickUtils.isNicked(profile.getName())) {
+            return;
+        }
+
+        int cached;
         if (useAurora) {
-            if (Mellow.auroraPingService == null) {
-                cir.setReturnValue(original);
-                return;
-            }
-
-            String compactUuid = uuid.replace("-", "");
-            int cached = Mellow.auroraPingService.getCachedPing(compactUuid);
-            if (cached >= 0 && !hasValidVanillaPing) {
-                cir.setReturnValue(cached);
-                return;
-            }
-
-            cir.setReturnValue(original);
-            return;
+            if (Mellow.auroraPingService == null) return;
+            cached = Mellow.auroraPingService.getCachedPing(UUIDUtils.toCompact(uuid));
+        } else {
+            if (Mellow.lunaPingService == null || !PingProviderUtils.hasLunaApiKey(config)) return;
+            cached = Mellow.lunaPingService.getCachedPing(uuid.toString());
         }
-
-        if (
-            Mellow.lunaPingService == null ||
-            !PingProviderUtils.hasLunaApiKey(Mellow.config)
-        ) {
-            cir.setReturnValue(original);
-            return;
-        }
-
-        int cached = Mellow.lunaPingService.getCachedPing(uuid);
-        if (cached >= 0 && !hasValidVanillaPing) {
+        if (cached >= 0) {
             cir.setReturnValue(cached);
-            return;
         }
-
-        cir.setReturnValue(original);
     }
 }
