@@ -1,43 +1,37 @@
 package com.roxiun.mellow.commands;
 
-import com.roxiun.mellow.stats.GameRegistry;
-import com.mojang.authlib.GameProfile;
 import com.roxiun.mellow.Mellow;
-import com.roxiun.mellow.stats.bedwars.BedwarsPlayer;
-import com.roxiun.mellow.stats.StatScope;
 import com.roxiun.mellow.cache.PlayerCache;
-import com.roxiun.mellow.cache.ProfileFetchContext;
+import com.roxiun.mellow.cache.PlayerProfile;
 import com.roxiun.mellow.cache.ProfileFetchResult;
-import com.roxiun.mellow.config.MellowOneConfig;
-import com.roxiun.mellow.core.async.AsyncExecutor;
-import com.roxiun.mellow.core.async.MainThreadDispatcher;
-import com.roxiun.mellow.data.PlayerProfile;
 import com.roxiun.mellow.feature.stats.StatsFetchFailureFormatter;
-import com.roxiun.mellow.util.ChatUtils;
+import com.roxiun.mellow.stats.BedwarsPlayer;
+import com.roxiun.mellow.stats.GameRegistry;
+import com.roxiun.mellow.stats.StatScope;
+import com.roxiun.mellow.util.FormattingUtils;
 import com.roxiun.mellow.util.UUIDUtils;
-import com.roxiun.mellow.util.formatting.FormattingUtils;
 import java.util.Arrays;
 import java.util.List;
 import java.util.UUID;
-import net.minecraft.client.Minecraft;
-import net.minecraft.client.network.NetworkPlayerInfo;
-import net.minecraft.command.CommandBase;
 import net.minecraft.command.ICommandSender;
 import net.minecraft.util.BlockPos;
 
-public class WinstreakCommand extends CommandBase {
+public final class WinstreakCommand extends MellowCommandBase {
 
     private final PlayerCache playerCache;
-    private final MellowOneConfig config;
 
-    public WinstreakCommand(PlayerCache playerCache, MellowOneConfig config) {
+    public WinstreakCommand(PlayerCache playerCache) {
         this.playerCache = playerCache;
-        this.config = config;
     }
 
     @Override
     public String getCommandName() {
         return "winstreak";
+    }
+
+    @Override
+    public List<String> getCommandAliases() {
+        return Arrays.asList("ws");
     }
 
     @Override
@@ -48,146 +42,52 @@ public class WinstreakCommand extends CommandBase {
     @Override
     public void processCommand(ICommandSender sender, String[] args) {
         if (args.length != 1) {
-            ChatUtils.sendCommandMessage(
-                sender,
-                "§cInvalid usage! Use /winstreak <username>"
-            );
+            reply(sender, "§cInvalid usage! Use /winstreak <username>");
             return;
         }
-
         String username = args[0];
-        ChatUtils.sendCommandMessage(
-            sender,
-            "§7Fetching winstreak for §f" + username + "§7..."
-        );
+        reply(sender, "§7Fetching winstreak for §f" + username + "§7...");
 
-        AsyncExecutor.getInstance().command(() -> {
-            ProfileFetchResult result = playerCache.getScopedProfileResult(
-                username,
-                StatScope.BEDWARS,
-                ProfileFetchContext.GENERAL,
-                false
-            );
+        runAsync(() -> {
+            ProfileFetchResult result = playerCache.getScopedProfileResult(username, StatScope.BEDWARS, true, false);
             PlayerProfile profile = result.getProfile();
-
-            if (profile == null || profile.getStats(GameRegistry.BEDWARS) == null) {
-                MainThreadDispatcher.run(() ->
-                    ChatUtils.sendCommandMessage(
-                        sender,
-                        "§cFailed to fetch stats for: §r" +
-                        username +
-                        "§c (" +
-                        StatsFetchFailureFormatter.describe(result) +
-                        ")"
-                    )
-                );
+            BedwarsPlayer bw = profile == null ? null : profile.getStats(GameRegistry.BEDWARS);
+            if (bw == null) {
+                replyAsync(sender, "§cFailed to fetch stats for: §r" + username
+                    + "§c (" + StatsFetchFailureFormatter.describe(result) + ")");
                 return;
             }
-
-            BedwarsPlayer player = profile.getStats(GameRegistry.BEDWARS);
-            String wsDisplay = resolveWinstreak(profile, player, sender);
-
-            MainThreadDispatcher.run(() ->
-                ChatUtils.sendMultilineCommandMessage(
-                    sender,
-                    Arrays.asList(
-                        player.getStars() + " §r" + player.getFormattedNameWithRank(),
-                        "§rWinstreak: " + wsDisplay
-                    )
-                )
-            );
+            String display = resolveWinstreakDisplay(sender, profile, bw);
+            replyAsync(sender, bw.getStars() + " §r" + bw.getFormattedNameWithRank() + " §7| §fWinstreak: " + display);
         });
     }
 
-    private String resolveWinstreak(
-        PlayerProfile profile,
-        BedwarsPlayer player,
-        ICommandSender sender
-    ) {
-        String visibleWinstreak = player.getFormattedWinstreakWithColor();
-        if (!FormattingUtils.isHiddenOrEmptyWinstreakDisplay(visibleWinstreak)) {
-            return visibleWinstreak;
+    private String resolveWinstreakDisplay(ICommandSender sender, PlayerProfile profile, BedwarsPlayer bw) {
+        String visible = bw.getFormattedWinstreakWithColor();
+        if (bw.hasWinstreakData() && !FormattingUtils.isHiddenOrEmptyWinstreakDisplay(visible)) {
+            return visible + " §7(Hypixel)";
         }
-
         if (Mellow.auroraWinstreakService == null) {
-            return visibleWinstreak == null || visibleWinstreak.isEmpty()
-                ? "§7N/A"
-                : visibleWinstreak;
+            return visible == null || visible.isEmpty() ? "§7N/A" : visible;
         }
-
-        UUID uuid;
-        try {
-            uuid = UUIDUtils.fromString(profile.getUuid());
-        } catch (Exception ignored) {
-            uuid = null;
-        }
+        UUID uuid = UUIDUtils.tryFromString(profile.getUuid());
         if (uuid == null) {
-            return visibleWinstreak == null || visibleWinstreak.isEmpty()
-                ? "§7N/A"
-                : visibleWinstreak;
+            return visible == null || visible.isEmpty() ? "§7N/A" : visible;
         }
-
-        String compactUuid = uuid.toString().replace("-", "");
-        Object requestGeneration = Mellow.auroraWinstreakService.getGeneration(compactUuid);
-        int auroraWs = Mellow.auroraWinstreakService.getCachedWinstreak(compactUuid);
-        boolean hasCachedAuroraWs = Mellow.auroraWinstreakService.hasCachedWinstreak(
-            compactUuid
-        );
-        if (
-            !hasCachedAuroraWs &&
-            Mellow.auroraWinstreakService.tryStartFetch(compactUuid)
-        ) {
-            try {
-                auroraWs = Mellow.auroraWinstreakService.fetchWinstreakBlocking(
-                    compactUuid
-                );
-                Mellow.auroraWinstreakService.storeIfCurrent(compactUuid, requestGeneration, auroraWs);
-            } catch (Exception e) {
-                final String detail = e.getMessage() == null ? "unknown" : e.getMessage();
-                MainThreadDispatcher.run(() ->
-                    ChatUtils.sendCommandMessage(
-                        sender,
-                        "§cAurora fetch error: §6" + detail
-                    )
-                );
-            } finally {
-                Mellow.auroraWinstreakService.finishIfCurrent(compactUuid, requestGeneration);
+        try {
+            int auroraWs = Mellow.auroraWinstreakService.getOrFetch(UUIDUtils.toCompact(uuid));
+            if (auroraWs >= 0) {
+                return FormattingUtils.formatBedwarsWinstreakWithColor(auroraWs) + " §7(Aurora)";
             }
+        } catch (Exception e) {
+            String detail = e.getMessage() == null ? "unknown" : e.getMessage();
+            replyAsync(sender, "§cAurora fetch error: §6" + detail);
         }
-
-        if (auroraWs >= 0) {
-            return FormattingUtils.formatBedwarsWinstreakWithColor(auroraWs) +
-            " §7(Aurora)";
-        }
-
-        return visibleWinstreak == null || visibleWinstreak.isEmpty()
-            ? "§7N/A"
-            : visibleWinstreak;
+        return visible == null || visible.isEmpty() ? "§7N/A" : visible;
     }
 
     @Override
-    public List<String> addTabCompletionOptions(
-        ICommandSender sender,
-        String[] args,
-        BlockPos pos
-    ) {
-        if (args.length == 1) {
-            return getListOfStringsMatchingLastWord(
-                args,
-                Minecraft.getMinecraft()
-                    .getNetHandler()
-                    .getPlayerInfoMap()
-                    .stream()
-                    .map(NetworkPlayerInfo::getGameProfile)
-                    .map(GameProfile::getName)
-                    .toArray(String[]::new)
-            );
-        }
-        return null;
-    }
-
-    @Override
-    public int getRequiredPermissionLevel() {
-        return 0;
+    public List<String> addTabCompletionOptions(ICommandSender sender, String[] args, BlockPos pos) {
+        return completeFirstArgPlayers(args);
     }
 }

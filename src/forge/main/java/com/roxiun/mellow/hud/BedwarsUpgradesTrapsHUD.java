@@ -4,96 +4,60 @@ import cc.polyfrost.oneconfig.config.annotations.Dropdown;
 import cc.polyfrost.oneconfig.config.annotations.Switch;
 import cc.polyfrost.oneconfig.config.core.OneColor;
 import cc.polyfrost.oneconfig.hud.TextHud;
-import com.roxiun.mellow.api.hypixel.HypixelFeatures;
+import com.roxiun.mellow.gamestate.HypixelFeatures;
 import com.roxiun.mellow.util.MinecraftColor;
 import java.util.List;
 
 public class BedwarsUpgradesTrapsHUD extends TextHud {
 
-    @Switch(
-        name = "Short Names",
-        description = "Use short names (Sharp, Prot, FF, Haste, etc.)"
-    )
+    @Switch(name = "Short Names", description = "Use short names (Sharp, Prot, FF, Haste, etc.)")
     public boolean shortNames = false;
 
-    @Switch(
-        name = "Roman Numerals",
-        description = "Use Roman numerals (I, II, III, IV) instead of numbers"
-    )
+    @Switch(name = "Roman Numerals", description = "Use Roman numerals (I, II, III, IV) instead of numbers")
     public boolean romanNumerals = true;
 
     @Dropdown(
         name = "Heading Color",
         description = "Color for section headings (Upgrades/Traps)",
         options = {
-            "Black",
-            "Dark Blue",
-            "Dark Green",
-            "Dark Aqua",
-            "Dark Red",
-            "Dark Purple",
-            "Gold",
-            "Gray",
-            "Dark Gray",
-            "Blue",
-            "Green",
-            "Aqua",
-            "Red",
-            "Light Purple",
-            "Yellow",
-            "White",
+            "Black", "Dark Blue", "Dark Green", "Dark Aqua", "Dark Red", "Dark Purple", "Gold", "Gray",
+            "Dark Gray", "Blue", "Green", "Aqua", "Red", "Light Purple", "Yellow", "White"
         }
     )
-    public int headingColorIndex = 5; // Index for dark purple
+    public int headingColorIndex = 5;
 
     @Dropdown(
         name = "Text Color",
         description = "Color for upgrade and trap names",
         options = {
-            "Black",
-            "Dark Blue",
-            "Dark Green",
-            "Dark Aqua",
-            "Dark Red",
-            "Dark Purple",
-            "Gold",
-            "Gray",
-            "Dark Gray",
-            "Blue",
-            "Green",
-            "Aqua",
-            "Red",
-            "Light Purple",
-            "Yellow",
-            "White",
+            "Black", "Dark Blue", "Dark Green", "Dark Aqua", "Dark Red", "Dark Purple", "Gold", "Gray",
+            "Dark Gray", "Blue", "Green", "Aqua", "Red", "Light Purple", "Yellow", "White"
         }
     )
-    public int textColorIndex = 15; // Index for White (matches original white &f)
+    public int textColorIndex = 15;
 
     public BedwarsUpgradesTrapsHUD() {
         super(
-            true, // enabled by default
-            5, // x
-            65, // y - placed below emerald and diamond counters
-            1, // normal size
-            false, // no background it's ugly
-            false, // no rounded corners it's also ugly
-            0, // NO rounded corners
-            0, // no x padding why would i want it
-            0, // no y padding for the same reason
-            new OneColor(0, 0, 0, 0), // no background color
-            false, // no border
-            0, // NO border
-            new OneColor(0, 0, 0, 0) // no border color
+            true,
+            5,
+            65,
+            1,
+            false,
+            false,
+            0,
+            0,
+            0,
+            new OneColor(0, 0, 0, 0),
+            false,
+            0,
+            new OneColor(0, 0, 0, 0)
         );
         textType = 1;
     }
 
     @Override
     public boolean shouldShow() {
-        return (
-            super.shouldShow() && HypixelFeatures.getInstance().isInBedwarsMatch()
-        );
+        return super.shouldShow() && HypixelFeatures.getInstance().isInBedwarsMatch();
     }
 
     @Override
@@ -107,27 +71,18 @@ public class BedwarsUpgradesTrapsHUD extends TextHud {
             lines.add("§d§lTraps:");
             lines.add("§fCounter-Offensive Trap");
             lines.add("§fBlindness Trap");
-        } else {
-            lines.clear();
-            MinecraftColor headingColor = MinecraftColor.fromIndex(
-                headingColorIndex
-            );
-            MinecraftColor textColor = MinecraftColor.fromIndex(textColorIndex);
-
-            lines.addAll(
-                HypixelFeatures.getInstance().getBedwarsUpgradesDisplayLines(
-                    shortNames,
-                    romanNumerals,
-                    headingColor.getRed(),
-                    headingColor.getGreen(),
-                    headingColor.getBlue(),
-                    255, // alpha is always 255 for Minecraft colors
-                    textColor.getRed(),
-                    textColor.getGreen(),
-                    textColor.getBlue(),
-                    255 // alpha is always 255 for Minecraft colors
-                )
-            );
+            return;
         }
+        lines.clear();
+        String headingCode = MinecraftColor.fromIndex(headingColorIndex).getColorCode();
+        String textCode = MinecraftColor.fromIndex(textColorIndex).getColorCode();
+        lines.addAll(
+            HypixelFeatures.getInstance().getBedwarsUpgradesDisplayLines(
+                shortNames,
+                romanNumerals,
+                headingCode,
+                textCode
+            )
+        );
     }
 }

@@ -3,14 +3,15 @@ package com.roxiun.mellow.mixin.compat.polyhitbox;
 import cc.polyfrost.oneconfig.config.core.OneColor;
 import com.roxiun.mellow.Mellow;
 import com.roxiun.mellow.config.MellowOneConfig;
+import com.roxiun.mellow.util.RgbaColor;
 import com.roxiun.mellow.util.hitbox.HitboxRenderContext;
 import com.roxiun.mellow.util.hitbox.TeamHitboxColorResolver;
 import net.minecraft.entity.Entity;
 import org.spongepowered.asm.mixin.Dynamic;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Pseudo;
-import org.spongepowered.asm.mixin.injection.Coerce;
 import org.spongepowered.asm.mixin.injection.At;
+import org.spongepowered.asm.mixin.injection.Coerce;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.ModifyArg;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
@@ -78,24 +79,18 @@ public class PolyHitboxRendererMixin {
     }
 
     private OneColor resolveTeamColorOrOriginal(OneColor originalColor) {
-        if (originalColor == null) {
-            return null;
-        }
-
+        if (originalColor == null) return null;
         MellowOneConfig config = Mellow.config;
-        if (
-            config == null ||
-            !config.coloredHitboxes ||
-            !config.coloredHitboxesAffectPolyHitbox
-        ) {
+        if (config == null || !config.coloredHitboxes || !config.coloredHitboxesAffectPolyHitbox) {
             return originalColor;
         }
-
-        OneColor teamColor = TeamHitboxColorResolver.resolveTeamHitboxColor(
+        RgbaColor teamColor = TeamHitboxColorResolver.resolveTeamHitboxColor(
             HitboxRenderContext.getCurrentEntity(),
             config,
             originalColor.getAlpha()
         );
-        return teamColor == null ? originalColor : teamColor;
+        return teamColor == null
+            ? originalColor
+            : new OneColor(teamColor.getRed(), teamColor.getGreen(), teamColor.getBlue(), teamColor.getAlpha());
     }
 }

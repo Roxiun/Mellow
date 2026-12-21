@@ -1,20 +1,37 @@
 package com.roxiun.mellow.feature.nicks;
 
-import com.roxiun.mellow.api.aurora.AuroraApi;
+import com.roxiun.mellow.api.supplemental.AuroraApi;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
 
-/** A manual search for one counter, or players appearing in both counter searches. */
+/** Manual /denick query parsing, Aurora search, and shared dropdown index mapping. */
 public final class DenickQuery {
+
     public static final String USAGE = "/denick <finals | beds> <number> [<finals | beds> <number>]";
+    private static final int[] RANGES = { 0, 50, 100, 200, 500 };
+    private static final int[] LIMITS = { 5, 10, 20 };
+
     private final Integer finals;
     private final Integer beds;
 
     private DenickQuery(Integer finals, Integer beds) {
         this.finals = finals;
         this.beds = beds;
+    }
+
+    public static int range(int index) {
+        return RANGES[Math.max(0, Math.min(RANGES.length - 1, index))];
+    }
+
+    public static int limit(int index) {
+        return LIMITS[Math.max(0, Math.min(LIMITS.length - 1, index))];
     }
 
     public static DenickQuery parse(String[] args) {
@@ -24,8 +41,8 @@ public final class DenickQuery {
         Integer finals = null;
         Integer beds = null;
         for (int i = 0; i < args.length; i += 2) {
-            boolean isFinals = args[i].equalsIgnoreCase("finals");
-            if (!isFinals && !args[i].equalsIgnoreCase("beds")) {
+            boolean isFinals = "finals".equalsIgnoreCase(args[i]);
+            if (!isFinals && !"beds".equalsIgnoreCase(args[i])) {
                 throw new IllegalArgumentException("Invalid type. Use 'finals' or 'beds'.");
             }
             if (isFinals ? finals != null : beds != null) {
@@ -54,36 +71,57 @@ public final class DenickQuery {
         return match(finalMatches, bedMatches);
     }
 
-    private static List<AuroraApi.PlayerMatch> lookup(AuroraApi api, String type, int value, int range, int max, String key) throws IOException {
+    private static List<AuroraApi.PlayerMatch> lookup(
+        AuroraApi api,
+        String type,
+        int value,
+        int range,
+        int max,
+        String key
+    ) throws IOException {
         AuroraApi.AuroraResponse response = api.queryStats(type, Integer.toString(value), range, max, key);
         if (response == null || !response.success || response.data == null) {
             throw new IOException("Aurora " + type + " lookup failed");
         }
         List<AuroraApi.PlayerMatch> matches = new ArrayList<>();
         for (AuroraApi.PlayerMatch player : response.data) {
-            if (player.distance <= range) matches.add(player);
+            if (player.distance <= range) {
+                matches.add(player);
+            }
         }
         return matches;
     }
 
     static List<Match> match(List<AuroraApi.PlayerMatch> finals, List<AuroraApi.PlayerMatch> beds) {
-        List<Match> matches = new ArrayList<>();
+        Map<String, Integer> bedByName = null;
+        if (finals != null && beds != null) {
+            bedByName = new HashMap<>(beds.size() * 2);
+            for (AuroraApi.PlayerMatch candidate : beds) {
+                bedByName.putIfAbsent(candidate.name.toLowerCase(Locale.ROOT), candidate.distance);
+            }
+        }
+
         List<AuroraApi.PlayerMatch> primary = finals != null ? finals : beds;
+        Set<String> seen = new HashSet<>(primary.size() * 2);
+        List<Match> matches = new ArrayList<>();
         for (AuroraApi.PlayerMatch player : primary) {
-            if (matches.stream().anyMatch(match -> match.name.equalsIgnoreCase(player.name))) continue;
+            String key = player.name.toLowerCase(Locale.ROOT);
+            if (!seen.add(key)) {
+                continue;
+            }
             Integer finalDistance = finals == null ? null : player.distance;
             Integer bedDistance = finals == null ? player.distance : null;
-            if (finals != null && beds != null) {
-                AuroraApi.PlayerMatch bed = beds.stream()
-                    .filter(candidate -> candidate.name.equalsIgnoreCase(player.name))
-                    .findFirst().orElse(null);
-                if (bed == null) continue;
-                bedDistance = bed.distance;
+            if (bedByName != null) {
+                bedDistance = bedByName.get(key);
+                if (bedDistance == null) {
+                    continue;
+                }
             }
             matches.add(new Match(player.name, finalDistance, bedDistance));
         }
+
         matches.sort(Comparator.comparingLong(Match::totalDistance)
-            .thenComparing(match -> match.name, String.CASE_INSENSITIVE_ORDER));
+            .thenComparing(m -> m.name, String.CASE_INSENSITIVE_ORDER));
         return matches;
     }
 
@@ -99,8 +137,8 @@ public final class DenickQuery {
         }
 
         private long totalDistance() {
-            return (finalsDistance == null ? 0L : finalsDistance.longValue())
-                + (bedsDistance == null ? 0L : bedsDistance.longValue());
+            return (finalsDistance == null ? 0L : finalsDistance)
+                + (bedsDistance == null ? 0L : bedsDistance);
         }
     }
 }

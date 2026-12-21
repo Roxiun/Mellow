@@ -2,11 +2,10 @@ package com.roxiun.mellow.feature.bedwars;
 
 import com.roxiun.mellow.gamestate.GameSnapshot;
 
-public class BedwarsFeatures {
+public final class BedwarsFeatures {
 
     private final BedwarsTimerService timerService = new BedwarsTimerService();
-    private final BedwarsUpgradesService upgradesService =
-        new BedwarsUpgradesService();
+    private final BedwarsUpgradesService upgradesService = new BedwarsUpgradesService();
 
     public void onTick(GameSnapshot snapshot) {
         timerService.update(snapshot);
@@ -16,23 +15,16 @@ public class BedwarsFeatures {
     }
 
     public void onChat(String message, GameSnapshot snapshot) {
-        boolean resetSignal =
-            BedwarsChatSignalParser.isBedwarsStartMessage(message) ||
-            BedwarsChatSignalParser.isPregameCountdownMessage(message);
-
-        if (resetSignal) {
+        if (BedwarsChatSignalParser.isBedwarsStartMessage(message)
+            || BedwarsChatSignalParser.isPregameCountdownMessage(message)) {
             upgradesService.reset();
         }
-
         if (!snapshot.isInBedwarsSession()) {
             return;
         }
-
         if (BedwarsChatSignalParser.isPurchaseMessage(message)) {
             upgradesService.processPurchaseMessage(message);
-        }
-
-        if (BedwarsChatSignalParser.isTrapSignalMessage(message)) {
+        } else if (BedwarsChatSignalParser.isTrapSignalMessage(message)) {
             upgradesService.processTrapTriggeredMessage(message);
         }
     }
@@ -42,7 +34,7 @@ public class BedwarsFeatures {
         upgradesService.reset();
     }
 
-    public BedwarsTimerState getTimerState() {
+    public BedwarsTimerService.State getTimerState() {
         return timerService.getState();
     }
 

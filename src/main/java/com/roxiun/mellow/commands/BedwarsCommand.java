@@ -1,48 +1,41 @@
 package com.roxiun.mellow.commands;
 
-import com.roxiun.mellow.stats.GameRegistry;
-import com.mojang.authlib.GameProfile;
-import com.roxiun.mellow.stats.bedwars.BedwarsPlayer;
-import com.roxiun.mellow.stats.StatScope;
 import com.roxiun.mellow.cache.PlayerCache;
-import com.roxiun.mellow.cache.ProfileFetchContext;
+import com.roxiun.mellow.cache.PlayerProfile;
 import com.roxiun.mellow.cache.ProfileFetchResult;
-import com.roxiun.mellow.config.MellowOneConfig;
-import com.roxiun.mellow.core.async.AsyncExecutor;
-import com.roxiun.mellow.core.async.MainThreadDispatcher;
-import com.roxiun.mellow.data.PlayerProfile;
 import com.roxiun.mellow.feature.stats.StatsFetchFailureFormatter;
-import com.roxiun.mellow.util.ChatUtils;
+import com.roxiun.mellow.lists.PlayerListEntry;
+import com.roxiun.mellow.lists.PlayerListStore;
+import com.roxiun.mellow.stats.BedwarsPlayer;
+import com.roxiun.mellow.stats.GameRegistry;
+import com.roxiun.mellow.stats.StatScope;
+import com.roxiun.mellow.util.FormattingUtils;
 import com.roxiun.mellow.util.UUIDUtils;
-import com.roxiun.mellow.util.blacklist.BlacklistManager;
-import com.roxiun.mellow.util.blacklist.BlacklistedPlayer;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
-import net.minecraft.client.Minecraft;
-import net.minecraft.client.network.NetworkPlayerInfo;
-import net.minecraft.command.CommandBase;
+import java.util.UUID;
 import net.minecraft.command.ICommandSender;
 import net.minecraft.util.BlockPos;
 
-public class BedwarsCommand extends CommandBase {
+public final class BedwarsCommand extends MellowCommandBase {
 
     private final PlayerCache playerCache;
-    private final MellowOneConfig config;
-    private final BlacklistManager blacklistManager;
+    private final PlayerListStore blacklistStore;
 
-    public BedwarsCommand(
-        PlayerCache playerCache,
-        MellowOneConfig config,
-        BlacklistManager blacklistManager
-    ) {
+    public BedwarsCommand(PlayerCache playerCache, PlayerListStore blacklistStore) {
         this.playerCache = playerCache;
-        this.config = config;
-        this.blacklistManager = blacklistManager;
+        this.blacklistStore = blacklistStore;
     }
 
     @Override
     public String getCommandName() {
         return "bw";
+    }
+
+    @Override
+    public List<String> getCommandAliases() {
+        return Arrays.asList("bedwars");
     }
 
     @Override
@@ -53,115 +46,58 @@ public class BedwarsCommand extends CommandBase {
     @Override
     public void processCommand(ICommandSender sender, String[] args) {
         if (args.length != 1) {
-            ChatUtils.sendCommandMessage(
-                sender,
-                "§cInvalid usage! Use /bw <username>"
-            );
+            reply(sender, "§cInvalid usage! Use /bw <username>");
             return;
         }
-
         String username = args[0];
+        reply(sender, "§r§7Fetching stats for " + username + "...");
 
-        ChatUtils.sendCommandMessage(
-            sender,
-            "§r§7Fetching stats for " + username + "..."
-        );
-        AsyncExecutor.getInstance().command(() -> {
-            ProfileFetchResult result = playerCache.getScopedProfileResult(
-                username,
-                StatScope.BEDWARS,
-                ProfileFetchContext.GENERAL,
-                true
-            );
+        runAsync(() -> {
+            ProfileFetchResult result = playerCache.getScopedProfileResult(username, StatScope.BEDWARS, true, true);
             PlayerProfile profile = result.getProfile();
-
-            if (profile == null || profile.getStats(GameRegistry.BEDWARS) == null) {
-                MainThreadDispatcher.run(() ->
-                    ChatUtils.sendCommandMessage(
-                        sender,
-                        "§cFailed to fetch stats for: §r" +
-                            username +
-                            "§c (" +
-                            StatsFetchFailureFormatter.describe(result) +
-                            ")"
-                    )
-                );
-                sendTagsAndLocal(sender, profile);
+            BedwarsPlayer bw = profile == null ? null : profile.getStats(GameRegistry.BEDWARS);
+            if (bw == null) {
+                replyAsync(sender, "§cFailed to fetch stats for: §r" + username
+                    + "§c (" + StatsFetchFailureFormatter.describe(result) + ")");
+                if (profile != null) {
+                    List<String> extra = new ArrayList<>(profile.getTags().messages());
+                    appendLocalBlacklist(extra, profile);
+                    if (!extra.isEmpty()) {
+                        replyLinesAsync(sender, extra);
+                    }
+                }
                 return;
             }
 
-            BedwarsPlayer player = profile.getStats(GameRegistry.BEDWARS);
-            List<String> statsLines = Arrays.asList(
-                player.getStars() + " §r" + player.getFormattedNameWithRank(),
-                "§rFKDR: " + player.getFkdrColor() + player.getFormattedFkdr(),
-                "§rWLR: " + player.getFormattedWLRWithColor(),
-                "§rBBLR: " + player.getFormattedBBLRWithColor(),
-                "§rWins: " + player.getFormattedWinsWithColor(),
-                "§rBeds: " + player.getFormattedBedsWithColor(),
-                "§rFinals: " + player.getFormattedFinalsWithColor()
-            );
-
-            MainThreadDispatcher.run(() ->
-                ChatUtils.sendMultilineCommandMessage(sender, statsLines)
-            );
-
-            sendTagsAndLocal(sender, profile);
-
+            List<String> lines = new ArrayList<>();
+            lines.add(bw.getStars() + " §r" + bw.getFormattedNameWithRank());
+            lines.add("§rFKDR: " + bw.getFormattedFkdrWithColor());
+            lines.add("§rWinstreak: " + (bw.hasWinstreakData()
+                ? FormattingUtils.formatWinstreak(String.valueOf(bw.getWinstreak()))
+                : "§7?"));
+            lines.add("§rWLR: " + bw.getFormattedWLRWithColor());
+            lines.add("§rBBLR: " + bw.getFormattedBBLRWithColor());
+            lines.add("§rWins: " + bw.getFormattedWinsWithColor());
+            lines.add("§rBeds: " + bw.getFormattedBedsWithColor());
+            lines.add("§rFinals: " + bw.getFormattedFinalsWithColor());
+            lines.addAll(profile.getTags().messages());
+            appendLocalBlacklist(lines, profile);
+            replyLinesAsync(sender, lines);
         });
     }
 
-    private void sendTagsAndLocal(ICommandSender sender, PlayerProfile profile) {
-        if (profile == null) return;
-        BlacklistedPlayer local = blacklistManager.getBlacklistedPlayer(UUIDUtils.fromString(profile.getUuid()));
-        MainThreadDispatcher.run(() -> {
-            if (local != null) ChatUtils.sendMultilineCommandMessage(sender, formatLocalBlacklistMessage(local));
-            ChatUtils.sendMultilineCommandMessage(sender, profile.getTags().messages());
-        });
-    }
-
-    static String formatLocalBlacklistMessage(
-        BlacklistedPlayer blacklistedPlayer
-    ) {
-        String message = "§6§lLocal§r§6: This player is on your blacklist";
-        String reason = blacklistedPlayer.getReason();
-        if (reason == null) {
-            return message;
+    private void appendLocalBlacklist(List<String> lines, PlayerProfile profile) {
+        if (blacklistStore == null || profile == null) {
+            return;
         }
-
-        String trimmedReason = reason.trim();
-        if (
-            trimmedReason.isEmpty() ||
-            "(none)".equalsIgnoreCase(trimmedReason) ||
-            BlacklistManager.isExternalFileImportReason(trimmedReason)
-        ) {
-            return message;
+        UUID uuid = UUIDUtils.tryFromString(profile.getUuid());
+        if (uuid != null && blacklistStore.contains(uuid)) {
+            lines.add(PlayerListEntry.formatLocalBlacklistWarning(blacklistStore.get(uuid)));
         }
-        return message + ": " + trimmedReason;
     }
 
     @Override
-    public List<String> addTabCompletionOptions(
-        ICommandSender sender,
-        String[] args,
-        BlockPos pos
-    ) {
-        if (args.length == 1) {
-            return getListOfStringsMatchingLastWord(
-                args,
-                Minecraft.getMinecraft()
-                    .getNetHandler()
-                    .getPlayerInfoMap()
-                    .stream()
-                    .map(NetworkPlayerInfo::getGameProfile)
-                    .map(GameProfile::getName)
-                    .toArray(String[]::new)
-            );
-        }
-        return null;
-    }
-
-    @Override
-    public int getRequiredPermissionLevel() {
-        return 0;
+    public List<String> addTabCompletionOptions(ICommandSender sender, String[] args, BlockPos pos) {
+        return completeFirstArgPlayers(args);
     }
 }

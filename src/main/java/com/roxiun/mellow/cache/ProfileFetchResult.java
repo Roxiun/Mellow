@@ -1,9 +1,8 @@
 package com.roxiun.mellow.cache;
 
-import com.roxiun.mellow.api.model.FetchFailureReason;
-import com.roxiun.mellow.data.PlayerProfile;
+import com.roxiun.mellow.api.FetchFailureReason;
 
-public class ProfileFetchResult {
+public final class ProfileFetchResult {
 
     private final PlayerProfile profile;
     private final FetchFailureReason failureReason;
@@ -22,10 +21,7 @@ public class ProfileFetchResult {
         this.providerName = providerName;
     }
 
-    public static ProfileFetchResult success(
-        PlayerProfile profile,
-        String providerName
-    ) {
+    public static ProfileFetchResult success(PlayerProfile profile, String providerName) {
         return new ProfileFetchResult(profile, null, null, providerName);
     }
 
@@ -50,12 +46,7 @@ public class ProfileFetchResult {
         if (failureReason == null || availableProfile == null) {
             return this;
         }
-        return new ProfileFetchResult(
-            availableProfile,
-            failureReason,
-            errorDetail,
-            providerName
-        );
+        return new ProfileFetchResult(availableProfile, failureReason, errorDetail, providerName);
     }
 
     public PlayerProfile getProfile() {

@@ -1,9 +1,10 @@
 package com.roxiun.mellow.feature.stats;
 
-import com.roxiun.mellow.stats.bedwars.BedwarsPlayer;
+import com.roxiun.mellow.stats.BedwarsPlayer;
 import com.roxiun.mellow.stats.StatScope;
 import com.roxiun.mellow.api.tags.*;
-import com.roxiun.mellow.data.*;
+import com.roxiun.mellow.cache.PlayerProfile;
+import com.roxiun.mellow.cache.TabStats;
 import java.util.*;
 import org.junit.Test;
 import static org.junit.Assert.*;
@@ -21,7 +22,7 @@ public class StatsCheckerTest {
 
     private PlayerProfile profile(double fkdr, TagReport report) {
         return new PlayerProfile("uuid", "Player",
-            Collections.singletonMap(com.roxiun.mellow.stats.GameRegistry.BEDWARS, new BedwarsPlayer("Player", "100", fkdr, 0, 0, 0, 0, 0, 0, 0, 0)), report);
+            Collections.singletonMap(com.roxiun.mellow.stats.GameRegistry.BEDWARS, new BedwarsPlayer("Player", "Player", "100", fkdr, 0, true, 0, 0, 0, 0, 0, 0)), report);
     }
 
     @Test public void belowThresholdStatsRemoveAnEarlyTagRowAndRejectLaterTags() {
@@ -39,7 +40,7 @@ public class StatsCheckerTest {
         assertTrue(stats.getTags().has("Coral"));
         TabStats refreshedTags = StatsChecker.mergeTabRow(stats,
             PlayerProfile.identity("uuid", "Player").withTags(tags), StatScope.BEDWARS, 5, true);
-        assertEquals(stats.getFkdr(), refreshedTags.getFkdr());
+        assertEquals(stats.value("fkdr"), refreshedTags.value("fkdr"));
         assertTrue(refreshedTags.getTags().has("Coral"));
         assertNull(StatsChecker.mergeTabRow(null, PlayerProfile.identity("uuid", "Player"),
             StatScope.BEDWARS, 5, false));

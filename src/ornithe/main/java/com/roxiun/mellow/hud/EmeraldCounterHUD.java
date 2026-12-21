@@ -1,21 +1,20 @@
 package com.roxiun.mellow.hud;
 
-import com.roxiun.mellow.api.hypixel.HypixelFeatures;
-import org.polyfrost.oneconfig.api.hud.v1.HudManager;
+import com.roxiun.mellow.gamestate.HypixelFeatures;
 
-public class EmeraldCounterHUD extends MellowTextHud {
+public class EmeraldCounterHUD extends BedwarsCounterHUD {
+
     public EmeraldCounterHUD() {
-        super("mellow_emeraldcounterhud", "Emeralds", "Emeralds ");
-        setTextColor(0xff00aa00);
+        super("mellow_emeraldcounterhud", "Emeralds", 0xff00aa00, 25f);
     }
 
-    @Override public boolean shouldShow() { return HypixelFeatures.getInstance().isInBedwarsMatch(); }
-
-    @Override protected String getText() {
-        HypixelFeatures features = HypixelFeatures.getInstance();
-        if (HudManager.INSTANCE.isEditing() || !features.isInBedwarsMatch()) return "(2): 15s";
-        return "(" + features.getEmeraldSpawnCount() + "): " + Math.max(0, features.getEmeraldCounterTime()) + "s";
+    @Override
+    protected int getSpawnCount(HypixelFeatures features) {
+        return features.getEmeraldSpawnCount();
     }
 
-    @Override public kotlin.Pair<Float, Float> defaultPosition() { return new kotlin.Pair<>(5f, 25f); }
+    @Override
+    protected int getCounterTime(HypixelFeatures features) {
+        return features.getEmeraldCounterTime();
+    }
 }

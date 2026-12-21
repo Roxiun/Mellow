@@ -27,8 +27,8 @@ public class ReplayRecordingWriterTest {
             created.set(true);
             return new ReplayRecordingSpool(root);
         });
-        writer.write(spool -> spool.appendPacket(new ReplayPacketFrame(10, "first", new byte[]{1})));
-        writer.write(spool -> spool.appendPacket(new ReplayPacketFrame(20, "second", new byte[]{2})));
+        writer.write(spool -> spool.appendPacket(new ReplayData.PacketFrame(10, "first", new byte[]{1})));
+        writer.write(spool -> spool.appendPacket(new ReplayData.PacketFrame(20, "second", new byte[]{2})));
         writer.finish((spool, failure) -> {
             assertNull(failure);
             assertEquals(2, spool.getPacketCount());

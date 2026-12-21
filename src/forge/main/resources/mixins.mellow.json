@@ -22,6 +22,5 @@
   "mixins": [
     "compat.polynametag.PolyNametagRenderingMixin",
     "compat.polyhitbox.PolyHitboxRendererMixin"
-  ],
-  "verbose": true
+  ]
 }

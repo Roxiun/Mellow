@@ -1,24 +1,71 @@
 package com.roxiun.mellow.config;
 
-import java.util.*;
+import com.roxiun.mellow.stats.GameRegistry;
+import java.util.Arrays;
+import java.util.concurrent.ConcurrentHashMap;
 
-/** Stable names in config map to the existing renderer's numeric column identifiers. */
+/** Maps configured stat names to renderer column indices with per-scope caching. */
 public final class StatOrder {
-    private StatOrder() {}
-    public static final String[] BEDWARS = com.roxiun.mellow.stats.GameRegistry.BEDWARS.columnOptions();
-    public static final String[] SKYWARS = com.roxiun.mellow.stats.GameRegistry.SKYWARS.columnOptions();
-    public static final String[] DUELS = com.roxiun.mellow.stats.GameRegistry.DUELS.columnOptions();
 
-    public static final String[] BUILD_BATTLE = com.roxiun.mellow.stats.GameRegistry.BUILD_BATTLE.columnOptions();
-    public static final String[] TNT_RUN = com.roxiun.mellow.stats.GameRegistry.TNT_RUN.columnOptions();
-    public static final String[] TNT_TAG = com.roxiun.mellow.stats.GameRegistry.TNT_TAG.columnOptions();
-    public static final String[] BOW_SPLEEF = com.roxiun.mellow.stats.GameRegistry.BOW_SPLEEF.columnOptions();
-    public static final String[] MURDER_MYSTERY = com.roxiun.mellow.stats.GameRegistry.MURDER_MYSTERY.columnOptions();
+    private static final int[] EMPTY = new int[0];
+    private static final ConcurrentHashMap<String[], CachedOrder> CACHE = new ConcurrentHashMap<>();
+
+    public static final String[] BEDWARS = GameRegistry.BEDWARS.columnOptions();
+    public static final String[] SKYWARS = GameRegistry.SKYWARS.columnOptions();
+    public static final String[] DUELS = GameRegistry.DUELS.columnOptions();
+    public static final String[] BUILD_BATTLE = GameRegistry.BUILD_BATTLE.columnOptions();
+    public static final String[] TNT_RUN = GameRegistry.TNT_RUN.columnOptions();
+    public static final String[] TNT_TAG = GameRegistry.TNT_TAG.columnOptions();
+    public static final String[] BOW_SPLEEF = GameRegistry.BOW_SPLEEF.columnOptions();
+    public static final String[] MURDER_MYSTERY = GameRegistry.MURDER_MYSTERY.columnOptions();
+
+    private StatOrder() {}
 
     public static int[] toColumns(String[] options, String[] selected) {
-        if (selected == null) return new int[0];
-        List<String> available = Arrays.asList(options);
-        return Arrays.stream(selected).filter(Objects::nonNull).filter(s -> !"None".equals(s))
-            .mapToInt(available::indexOf).filter(i -> i >= 0).distinct().toArray();
+        if (options == null || selected == null || selected.length == 0) {
+            return EMPTY;
+        }
+        CachedOrder cached = CACHE.get(options);
+        if (cached != null && Arrays.equals(cached.selected, selected)) {
+            return cached.columns;
+        }
+
+        boolean[] seen = new boolean[options.length];
+        int[] buffer = new int[Math.min(selected.length, options.length)];
+        int count = 0;
+        for (String name : selected) {
+            if (name == null || "None".equals(name)) {
+                continue;
+            }
+            int idx = indexOf(options, name);
+            if (idx >= 0 && !seen[idx]) {
+                seen[idx] = true;
+                buffer[count++] = idx;
+            }
+        }
+        int[] result = count == buffer.length ? buffer : Arrays.copyOf(buffer, count);
+        if (CACHE.size() < 64) {
+            CACHE.put(options, new CachedOrder(selected.clone(), result));
+        }
+        return result;
+    }
+
+    private static int indexOf(String[] options, String target) {
+        for (int i = 0; i < options.length; i++) {
+            if (target.equals(options[i])) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    private static final class CachedOrder {
+        final String[] selected;
+        final int[] columns;
+
+        CachedOrder(String[] selected, int[] columns) {
+            this.selected = selected;
+            this.columns = columns;
+        }
     }
 }

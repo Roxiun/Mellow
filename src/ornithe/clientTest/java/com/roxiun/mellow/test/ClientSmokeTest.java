@@ -46,7 +46,7 @@ public final class ClientSmokeTest implements ClientModInitializer {
             };
             for (String name : classes) Class.forName(name);
             Packet<?> source = new S02PacketChat(new ChatComponentText("Mellow replay smoke test"));
-            ReplayPacketFrame frame = ReplayPacketCodec.encode(42, source);
+            ReplayData.PacketFrame frame = ReplayPacketCodec.encode(42, source);
             if (!frame.getClassName().equals("net.minecraft.network.play.server.S02PacketChat"))
                 throw new AssertionError("Runtime names leaked into replay format");
             S02PacketChat decoded = (S02PacketChat) ReplayPacketCodec.decode(frame);
@@ -59,8 +59,8 @@ public final class ClientSmokeTest implements ClientModInitializer {
                 payload.readByte();
                 int readerIndex = payload.readerIndex();
                 var custom = new net.minecraft.network.play.server.S3FPacketCustomPayload("MC|Brand", payload);
-                ReplayPacketFrame first = ReplayPacketCodec.encode(44, custom);
-                ReplayPacketFrame second = ReplayPacketCodec.encode(44, custom);
+                ReplayData.PacketFrame first = ReplayPacketCodec.encode(44, custom);
+                ReplayData.PacketFrame second = ReplayPacketCodec.encode(44, custom);
                 if (payload.readerIndex() != readerIndex || payload.refCnt() != 1)
                     throw new AssertionError("Replay capture modified live custom payload");
                 if (!java.util.Arrays.equals(first.getPayload(), second.getPayload()))
@@ -78,12 +78,12 @@ public final class ClientSmokeTest implements ClientModInitializer {
                 if (Packet.class.isAssignableFrom(type)) {
                     var ctor = type.getDeclaredConstructor();
                     ctor.setAccessible(true);
-                    ReplayPacketFrame move = ReplayPacketCodec.encode(43, (Packet<?>) ctor.newInstance());
+                    ReplayData.PacketFrame move = ReplayPacketCodec.encode(43, (Packet<?>) ctor.newInstance());
                     if (ReplayPacketCodec.decode(move).getClass() != type) throw new AssertionError("Nested packet mismatch");
                 }
             }
             try {
-                ReplayPacketCodec.decode(new ReplayPacketFrame(0, "java.lang.String", new byte[0]));
+                ReplayPacketCodec.decode(new ReplayData.PacketFrame(0, "java.lang.String", new byte[0]));
                 throw new AssertionError("Unknown packet accepted");
             } catch (IllegalArgumentException expected) { }
             java.nio.file.Files.writeString(java.nio.file.Path.of(System.getProperty("mellow.smokeResult")), "PASS");

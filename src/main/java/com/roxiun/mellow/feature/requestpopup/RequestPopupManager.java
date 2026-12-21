@@ -6,39 +6,65 @@ import org.polyfrost.oneconfig.api.hypixel.v1.HypixelUtils;
 /*import cc.polyfrost.oneconfig.utils.hypixel.HypixelUtils;
 *///?}
 import com.roxiun.mellow.config.MellowOneConfig;
+import com.roxiun.mellow.util.ChatUtils;
 import java.util.ArrayDeque;
 import java.util.Deque;
+import java.util.Locale;
+import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
+import java.util.function.LongSupplier;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.audio.PositionedSoundRecord;
 import net.minecraft.client.audio.SoundHandler;
 import net.minecraft.util.ResourceLocation;
 
-public class RequestPopupManager {
+/** Parses Hypixel friend/party invite chat lines and manages the timed accept/deny popup queue. */
+public final class RequestPopupManager {
+
+    public enum Type {
+        FRIEND("Friend request from ", "/friend accept ", "/friend deny "),
+        PARTY("Party request from ", "/party accept ", null);
+
+        private final String displayPrefix;
+        private final String acceptPrefix;
+        private final String denyPrefix;
+
+        Type(String displayPrefix, String acceptPrefix, String denyPrefix) {
+            this.displayPrefix = displayPrefix;
+            this.acceptPrefix = acceptPrefix;
+            this.denyPrefix = denyPrefix;
+        }
+
+        public String displayText(String player) {
+            return displayPrefix + player;
+        }
+
+        public String command(boolean accept, String player) {
+            String prefix = accept ? acceptPrefix : denyPrefix;
+            return prefix == null ? null : prefix + player;
+        }
+    }
 
     public static final class ActiveRequest {
 
-        private final RequestType requestType;
+        private final Type type;
         private final String fromPlayer;
         private final String displayText;
         private final long startedAtMillis;
         private final long expiresAtMillis;
 
-        private ActiveRequest(
-            RequestType requestType,
-            String fromPlayer,
-            String displayText,
-            long startedAtMillis,
-            long expiresAtMillis
-        ) {
-            this.requestType = requestType;
+        private ActiveRequest(Type type, String fromPlayer, long startedAtMillis, long expiresAtMillis) {
+            this.type = type;
             this.fromPlayer = fromPlayer;
-            this.displayText = displayText;
+            this.displayText = type.displayText(fromPlayer);
             this.startedAtMillis = startedAtMillis;
             this.expiresAtMillis = expiresAtMillis;
         }
 
-        public RequestType getRequestType() {
-            return requestType;
+        public Type getType() {
+            return type;
         }
 
         public String getFromPlayer() {
@@ -49,37 +75,25 @@ public class RequestPopupManager {
             return displayText;
         }
 
-        public long getStartedAtMillis() {
-            return startedAtMillis;
-        }
-
-        public long getExpiresAtMillis() {
-            return expiresAtMillis;
-        }
-
         public float getRemainingProgress(long nowMillis) {
-            long totalDuration = expiresAtMillis - startedAtMillis;
-            if (totalDuration <= 0L) {
+            long total = expiresAtMillis - startedAtMillis;
+            if (total <= 0L) {
                 return 0.0F;
             }
             long remaining = expiresAtMillis - nowMillis;
             if (remaining <= 0L) {
                 return 0.0F;
             }
-            if (remaining >= totalDuration) {
-                return 1.0F;
-            }
-            return (float) remaining / (float) totalDuration;
+            return remaining >= total ? 1.0F : (float) remaining / (float) total;
         }
     }
 
     private static final class QueuedRequest {
+        final Type type;
+        final String fromPlayer;
 
-        private final RequestType requestType;
-        private final String fromPlayer;
-
-        private QueuedRequest(RequestType requestType, String fromPlayer) {
-            this.requestType = requestType;
+        QueuedRequest(Type type, String fromPlayer) {
+            this.type = type;
             this.fromPlayer = fromPlayer;
         }
     }
@@ -88,200 +102,240 @@ public class RequestPopupManager {
     private static final int MIN_DURATION_SECONDS = 2;
     private static final int MAX_DURATION_SECONDS = 15;
     private static final int DEFAULT_DURATION_SECONDS = 5;
-    private static final ResourceLocation PLING_SOUND = new ResourceLocation(
-        "note.pling"
+    private static final ResourceLocation PLING_SOUND = new ResourceLocation("note.pling");
+    private static final Pattern LINE_SPLIT = Pattern.compile("\\r?\\n");
+    private static final Pattern FRIEND_REQUEST_PATTERN = Pattern.compile(
+        "Friend request from ((?:\\[.+] )?(?<player>\\S{1,16})).*",
+        Pattern.CASE_INSENSITIVE
+    );
+    private static final Pattern PARTY_INVITE_PATTERN = Pattern.compile(
+        "(?:\\[.*] )?(?<player>\\S{1,16}) has invited you to join (?:their|(?:\\[.*] ?)?\\w{1,16}'s)? party!",
+        Pattern.CASE_INSENSITIVE
     );
 
-    private final Minecraft mc = Minecraft.getMinecraft();
-    private final MellowOneConfig config;
+    interface ConfigView {
+        boolean popupsEnabled();
+        boolean friendEnabled();
+        boolean partyEnabled();
+        boolean soundEnabled();
+        int durationSeconds();
+    }
+
+    private final ConfigView config;
+    private final LongSupplier clock;
+    private final BooleanSupplier onHypixel;
+    private final Consumer<String> commandSender;
+    private final Runnable soundPlayer;
     private final Deque<QueuedRequest> queue = new ArrayDeque<>();
     private ActiveRequest activeRequest;
 
     public RequestPopupManager(MellowOneConfig config) {
-        this.config = config;
+        this(
+            new ConfigView() {
+                @Override public boolean popupsEnabled() { return config != null && config.requestPopupsEnabled; }
+                @Override public boolean friendEnabled() { return config != null && config.friendRequestPopupsEnabled; }
+                @Override public boolean partyEnabled() { return config != null && config.partyInvitePopupsEnabled; }
+                @Override public boolean soundEnabled() { return config != null && config.requestPopupSoundEnabled; }
+                @Override public int durationSeconds() { return config == null ? DEFAULT_DURATION_SECONDS : config.requestPopupDurationSeconds; }
+            },
+            System::currentTimeMillis,
+            RequestPopupManager::isOnHypixel,
+            RequestPopupManager::sendClientChat,
+            RequestPopupManager::playPlingSound
+        );
     }
 
-    public synchronized void enqueue(RequestType requestType, String fromPlayer) {
-        if (requestType == null) {
+    RequestPopupManager(
+        ConfigView config,
+        LongSupplier clock,
+        BooleanSupplier onHypixel,
+        Consumer<String> commandSender,
+        Runnable soundPlayer
+    ) {
+        this.config = config;
+        this.clock = clock;
+        this.onHypixel = onHypixel;
+        this.commandSender = commandSender;
+        this.soundPlayer = soundPlayer;
+    }
+
+    public void onChatMessage(String message) {
+        if (!isFeatureAvailable() || message == null || message.isEmpty()) {
+            return;
+        }
+        String stripped = ChatUtils.stripFormatting(message).trim();
+        if (stripped.isEmpty()) {
+            return;
+        }
+        String lower = stripped.toLowerCase(Locale.ROOT);
+        boolean maybeFriend = config.friendEnabled()
+            && lower.contains("friend request")
+            && !lower.contains("has expired");
+        boolean maybeParty = config.partyEnabled()
+            && lower.contains("has invited you to join");
+        if (!maybeFriend && !maybeParty) {
             return;
         }
 
-        String normalizedPlayer = normalizePlayerName(fromPlayer);
-        if (normalizedPlayer == null) {
+        for (String rawLine : LINE_SPLIT.split(stripped)) {
+            String line = rawLine.trim();
+            if (line.isEmpty() || line.indexOf(':') >= 0) {
+                continue;
+            }
+            if (maybeFriend) {
+                Matcher matcher = FRIEND_REQUEST_PATTERN.matcher(line);
+                if (matcher.matches()) {
+                    enqueue(Type.FRIEND, matcher.group("player"));
+                    return;
+                }
+            }
+            if (maybeParty) {
+                Matcher matcher = PARTY_INVITE_PATTERN.matcher(line);
+                if (matcher.matches()) {
+                    enqueue(Type.PARTY, matcher.group("player"));
+                    return;
+                }
+            }
+        }
+    }
+
+    public void enqueue(Type type, String fromPlayer) {
+        if (type == null || !isEligibleType(type)) {
+            return;
+        }
+        String player = normalizePlayerName(fromPlayer);
+        if (player == null) {
             return;
         }
 
-        if (!isEligibleType(requestType)) {
-            return;
-        }
-
+        long now = clock.getAsLong();
+        expireActiveIfNeeded(now);
         if (activeRequest == null) {
-            activeRequest = activate(
-                new QueuedRequest(requestType, normalizedPlayer),
-                System.currentTimeMillis()
-            );
+            activeRequest = activate(new QueuedRequest(type, player), now);
+            if (config != null && config.soundEnabled()) {
+                soundPlayer.run();
+            }
         } else {
             if (queue.size() >= MAX_PENDING_QUEUE) {
                 queue.pollFirst();
             }
-            queue.addLast(new QueuedRequest(requestType, normalizedPlayer));
+            queue.addLast(new QueuedRequest(type, player));
         }
-
-        playPingSoundIfEnabled();
     }
 
-    public synchronized ActiveRequest getActiveRequest() {
+    public ActiveRequest getActiveRequest() {
         if (!isFeatureAvailable()) {
             clear();
             return null;
         }
-
-        long now = System.currentTimeMillis();
+        long now = clock.getAsLong();
         expireActiveIfNeeded(now);
         activateNext(now);
         return activeRequest;
     }
 
-    public synchronized void handleDecision(boolean accept) {
+    public void handleDecision(boolean accept) {
         if (!isFeatureAvailable()) {
             clear();
             return;
         }
-
-        long now = System.currentTimeMillis();
+        long now = clock.getAsLong();
         expireActiveIfNeeded(now);
         activateNext(now);
-
         if (activeRequest == null) {
             return;
         }
 
-        String command = activeRequest
-            .getRequestType()
-            .buildCommand(accept, activeRequest.getFromPlayer());
-        if (command != null && !command.isEmpty() && mc != null && mc.thePlayer != null) {
-            mc.thePlayer.sendChatMessage(command);
+        String command = activeRequest.type.command(accept, activeRequest.fromPlayer);
+        if (command != null && !command.isEmpty()) {
+            commandSender.accept(command);
         }
-
         activeRequest = null;
         activateNext(now);
     }
 
-    public synchronized void clear() {
+    public void clear() {
         activeRequest = null;
         queue.clear();
     }
 
-    private void expireActiveIfNeeded(long nowMillis) {
-        if (
-            activeRequest != null && nowMillis >= activeRequest.getExpiresAtMillis()
-        ) {
+    private void expireActiveIfNeeded(long now) {
+        if (activeRequest != null && now >= activeRequest.expiresAtMillis) {
             activeRequest = null;
         }
     }
 
-    private void activateNext(long nowMillis) {
+    private void activateNext(long now) {
         if (activeRequest != null) {
             return;
         }
-
         while (!queue.isEmpty()) {
             QueuedRequest next = queue.pollFirst();
-            if (next == null || !isEligibleType(next.requestType)) {
-                continue;
+            if (next != null && isEligibleType(next.type)) {
+                activeRequest = activate(next, now);
+                if (config != null && config.soundEnabled()) {
+                    soundPlayer.run();
+                }
+                return;
             }
-            activeRequest = activate(next, nowMillis);
-            return;
         }
     }
 
-    private ActiveRequest activate(QueuedRequest request, long nowMillis) {
-        long durationMillis = resolveDurationSeconds() * 1000L;
-        return new ActiveRequest(
-            request.requestType,
-            request.fromPlayer,
-            request.requestType.buildDisplayText(request.fromPlayer),
-            nowMillis,
-            nowMillis + durationMillis
-        );
+    private ActiveRequest activate(QueuedRequest request, long now) {
+        int seconds = config == null ? DEFAULT_DURATION_SECONDS : config.durationSeconds();
+        seconds = Math.max(MIN_DURATION_SECONDS, Math.min(MAX_DURATION_SECONDS, seconds));
+        return new ActiveRequest(request.type, request.fromPlayer, now, now + seconds * 1000L);
     }
 
-    private int resolveDurationSeconds() {
-        int configured = config == null
-            ? DEFAULT_DURATION_SECONDS
-            : config.requestPopupDurationSeconds;
-        if (configured < MIN_DURATION_SECONDS) {
-            return MIN_DURATION_SECONDS;
-        }
-        if (configured > MAX_DURATION_SECONDS) {
-            return MAX_DURATION_SECONDS;
-        }
-        return configured;
-    }
-
-    private boolean isEligibleType(RequestType requestType) {
+    private boolean isEligibleType(Type type) {
         if (!isFeatureAvailable()) {
             return false;
         }
-
-        if (requestType == RequestType.FRIEND) {
-            return config.friendRequestPopupsEnabled;
-        }
-
-        if (requestType == RequestType.PARTY) {
-            return config.partyInvitePopupsEnabled;
-        }
-
-        return false;
+        return type == Type.FRIEND ? config.friendEnabled() : config.partyEnabled();
     }
 
     private boolean isFeatureAvailable() {
-        return (
-            config != null &&
-            config.requestPopupsEnabled &&
-            //? if ornithe {
-            HypixelUtils.isHypixel()
-            //?} else {
-            /*HypixelUtils.INSTANCE.isHypixel()
-            *///?}
-        );
+        return config != null && config.popupsEnabled() && onHypixel.getAsBoolean();
     }
 
-    private String normalizePlayerName(String value) {
+    private static String normalizePlayerName(String value) {
         if (value == null) {
             return null;
         }
-
         String trimmed = value.trim();
-        if (trimmed.isEmpty() || trimmed.length() > 16) {
-            return null;
-        }
-
-        return trimmed;
+        return trimmed.isEmpty() || trimmed.length() > 16 ? null : trimmed;
     }
 
-    private void playPingSoundIfEnabled() {
-        if (config == null || !config.requestPopupSoundEnabled) {
-            return;
+    private static boolean isOnHypixel() {
+        //? if ornithe {
+        return HypixelUtils.isHypixel();
+        //?} else {
+        /*return HypixelUtils.INSTANCE.isHypixel();
+        *///?}
+    }
+
+    private static void sendClientChat(String command) {
+        Minecraft mc = Minecraft.getMinecraft();
+        if (mc != null && mc.thePlayer != null) {
+            mc.thePlayer.sendChatMessage(command);
         }
+    }
+
+    private static void playPlingSound() {
+        Minecraft mc = Minecraft.getMinecraft();
         if (mc == null || mc.thePlayer == null) {
             return;
         }
-
         SoundHandler soundHandler = mc.getSoundHandler();
-        if (soundHandler == null) {
-            return;
-        }
-
-        soundHandler.playSound(
-            new PositionedSoundRecord(
+        if (soundHandler != null) {
+            soundHandler.playSound(new PositionedSoundRecord(
                 PLING_SOUND,
                 1.0F,
                 1.8F,
                 (float) mc.thePlayer.posX,
                 (float) mc.thePlayer.posY,
                 (float) mc.thePlayer.posZ
-            )
-        );
+            ));
+        }
     }
 }

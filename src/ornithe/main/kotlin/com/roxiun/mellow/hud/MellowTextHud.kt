@@ -4,10 +4,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.roxiun.mellow.util.ChatUtils
 import org.polyfrost.compose.composables.*
 import org.polyfrost.compose.layout.PolyInsets
-import org.polyfrost.compose.render.PolyFont
 import org.polyfrost.compose.render.PolyColor
+import org.polyfrost.compose.render.PolyFont
 import org.polyfrost.oneconfig.api.hud.v1.Font
 import org.polyfrost.oneconfig.api.hud.v1.TextHud
 
@@ -15,7 +16,7 @@ import org.polyfrost.oneconfig.api.hud.v1.TextHud
 abstract class MellowTextHud(id: String, title: String, prefix: String) :
     TextHud(id, title, Category.INFO, prefix, "") {
 
-
+    private var lastRendered: String? = null
     private var lines by mutableStateOf(listOf(""))
     private var sectionColor by mutableStateOf<PolyColor?>(null)
 
@@ -39,9 +40,26 @@ abstract class MellowTextHud(id: String, title: String, prefix: String) :
         get() = super.alwaysRedraw || sectionColor?.chroma == true
 
     override fun update(): Boolean {
-        lines = decorate(concat(prefix, getText(), suffix)).lines()
-        sectionColor = headingColor()?.let { PolyColor(it.rawArgb, it.chroma, it.chromaSpeed) }
-        return true
+        var changed = false
+        val rendered = decorate(concat(prefix, getText(), suffix))
+        if (rendered != lastRendered) {
+            lastRendered = rendered
+            lines = rendered.lines()
+            changed = true
+        }
+        val nextHeading = headingColor()
+        val prevHeading = sectionColor
+        val headingChanged = (nextHeading == null) != (prevHeading == null) ||
+            (nextHeading != null && prevHeading != null && (
+                nextHeading.rawArgb != prevHeading.rawArgb ||
+                nextHeading.chroma != prevHeading.chroma ||
+                nextHeading.chromaSpeed != prevHeading.chromaSpeed
+            ))
+        if (headingChanged) {
+            sectionColor = nextHeading?.let { PolyColor(it.rawArgb, it.chroma, it.chromaSpeed) }
+            changed = true
+        }
+        return changed
     }
 
     @Composable
@@ -79,8 +97,8 @@ abstract class MellowTextHud(id: String, title: String, prefix: String) :
 
     @Composable
     private fun PoppinsLine(value: String, color: PolyColor, heading: Boolean) {
-        // Poppins does not interpret Minecraft formatting codes. Prefixes may still contain them.
-        val plain = value.replace(Regex("(?i)§[0-9a-fk-or]"), "")
+        // Poppins does not interpret Minecraft formatting codes; prefixes may still contain them.
+        val plain = ChatUtils.stripFormatting(value)
         val fontName = if (heading) {
             if (textItalic) "poppins-bold-italic" else "poppins-bold"
         } else getPoppinsFontName()
@@ -97,8 +115,10 @@ abstract class MellowTextHud(id: String, title: String, prefix: String) :
             if (textUnderline) {
                 val underlineY = baseline + metrics.underlinePosition
                 val thickness = metrics.underlineThickness
-                if (showShadow) line(x + shadowOffsetX, underlineY + shadowOffsetY,
-                    x + width + shadowOffsetX, underlineY + shadowOffsetY, shadow, thickness)
+                if (showShadow) line(
+                    x + shadowOffsetX, underlineY + shadowOffsetY,
+                    x + width + shadowOffsetX, underlineY + shadowOffsetY, shadow, thickness
+                )
                 line(x, underlineY, x + width, underlineY, color, thickness)
             }
         }

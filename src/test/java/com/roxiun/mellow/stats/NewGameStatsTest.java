@@ -2,8 +2,8 @@ package com.roxiun.mellow.stats;
 
 import com.google.gson.JsonParser;
 import com.roxiun.mellow.api.hypixel.HypixelPlayerData;
-import com.roxiun.mellow.api.hypixel.provider.model.ProviderId;
-import com.roxiun.mellow.api.model.FetchFailureReason;
+import com.roxiun.mellow.api.hypixel.ProviderId;
+import com.roxiun.mellow.api.FetchFailureReason;
 import com.roxiun.mellow.gamestate.*;
 import net.hypixel.data.type.GameType;
 import org.junit.Test;
@@ -25,7 +25,7 @@ public class NewGameStatsTest {
         assertEquals(1, GameRegistry.TNT_TAG.parse(data, "overall").getValue().getWins());
         assertEquals(0, GameRegistry.BOW_SPLEEF.parse(data, "overall").getValue().getWins());
         assertEquals(15, GameRegistry.BOW_SPLEEF.parse(data, "overall").getValue().getDeaths());
-        com.roxiun.mellow.stats.tntgames.bowspleef.BowSpleefPlayer bow =
+        com.roxiun.mellow.stats.TntGames.BowSpleefPlayer bow =
             GameRegistry.BOW_SPLEEF.parse(fixture("bow-spleef"), "overall").getValue();
         assertEquals(7, bow.getWins());
         assertEquals(110, bow.getDeaths());
@@ -60,7 +60,7 @@ public class NewGameStatsTest {
     }
 
     @Test public void zeroDeathsProducesFiniteBowRatio() {
-        assertEquals(5, new com.roxiun.mellow.stats.tntgames.bowspleef.BowSpleefPlayer("Player", 5, 0).getRatio(), 0);
+        assertEquals(5, new com.roxiun.mellow.stats.TntGames.BowSpleefPlayer("Player", 5, 0).getRatio(), 0);
     }
 
     private GameSnapshot snapshot(GameType type, String mode, String title) {

@@ -1,21 +1,20 @@
 package com.roxiun.mellow.hud;
 
-import com.roxiun.mellow.api.hypixel.HypixelFeatures;
-import org.polyfrost.oneconfig.api.hud.v1.HudManager;
+import com.roxiun.mellow.gamestate.HypixelFeatures;
 
-public class DiamondCounterHUD extends MellowTextHud {
+public class DiamondCounterHUD extends BedwarsCounterHUD {
+
     public DiamondCounterHUD() {
-        super("mellow_diamondcounterhud", "Diamonds", "Diamonds ");
-        setTextColor(0xff55ffff);
+        super("mellow_diamondcounterhud", "Diamonds", 0xff55ffff, 45f);
     }
 
-    @Override public boolean shouldShow() { return HypixelFeatures.getInstance().isInBedwarsMatch(); }
-
-    @Override protected String getText() {
-        HypixelFeatures features = HypixelFeatures.getInstance();
-        if (HudManager.INSTANCE.isEditing() || !features.isInBedwarsMatch()) return "(2): 15s";
-        return "(" + features.getDiamondSpawnCount() + "): " + Math.max(0, features.getDiamondCounterTime()) + "s";
+    @Override
+    protected int getSpawnCount(HypixelFeatures features) {
+        return features.getDiamondSpawnCount();
     }
 
-    @Override public kotlin.Pair<Float, Float> defaultPosition() { return new kotlin.Pair<>(5f, 45f); }
+    @Override
+    protected int getCounterTime(HypixelFeatures features) {
+        return features.getDiamondCounterTime();
+    }
 }

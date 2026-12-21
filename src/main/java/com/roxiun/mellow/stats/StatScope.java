@@ -1,7 +1,6 @@
 package com.roxiun.mellow.stats;
 
 public enum StatScope {
-    NETWORK,
     BEDWARS,
     SKYWARS,
     DUELS,
@@ -9,5 +8,5 @@ public enum StatScope {
     TNT_RUN,
     TNT_TAG,
     BOW_SPLEEF,
-    MURDER_MYSTERY,
+    MURDER_MYSTERY
 }
