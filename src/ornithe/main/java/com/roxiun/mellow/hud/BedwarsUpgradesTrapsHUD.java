@@ -1,6 +1,6 @@
 package com.roxiun.mellow.hud;
 
-import com.roxiun.mellow.api.hypixel.HypixelFeatures;
+import com.roxiun.mellow.gamestate.HypixelFeatures;
 import org.polyfrost.oneconfig.api.hud.v1.HudManager;
 import com.roxiun.mellow.feature.bedwars.BedwarsUpgradesService;
 import java.util.List;
@@ -35,10 +35,8 @@ public class BedwarsUpgradesTrapsHUD extends MellowTextHud {
             lines.addAll(BedwarsUpgradesService.getExampleDisplayLines(shortNames, romanNumerals));
         } else {
             lines.addAll(HypixelFeatures.getInstance().getBedwarsUpgradesDisplayLines(
-                shortNames, romanNumerals, 255, 255, 255, 255, 255, 255, 255, 255));
+                shortNames, romanNumerals, "", ""));
         }
-        // Colours belong to the HUD renderer, not the game-state strings.
-        lines.replaceAll(line -> line.replaceAll("(?i)§[0-9a-fk-or]", ""));
     }
 
     @Override protected String getText() {

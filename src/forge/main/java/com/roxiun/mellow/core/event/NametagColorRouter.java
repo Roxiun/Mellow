@@ -1,8 +1,6 @@
 package com.roxiun.mellow.core.event;
 
-import cc.polyfrost.oneconfig.config.core.OneColor;
 import com.roxiun.mellow.config.MellowOneConfig;
-import com.roxiun.mellow.util.hitbox.TeamHitboxColorResolver;
 import com.roxiun.mellow.util.nametag.NametagRenderContext;
 import net.minecraft.entity.EntityLivingBase;
 import net.minecraftforge.client.event.RenderLivingEvent;
@@ -17,31 +15,12 @@ public class NametagColorRouter {
     }
 
     @SubscribeEvent
-    public void onPreRenderNametag(
-        RenderLivingEvent.Specials.Pre<EntityLivingBase> event
-    ) {
-        NametagRenderContext.clear();
-
-        if (config == null) {
-            return;
-        }
-
-        NametagRenderContext.setColor(resolveNametagColor(event.entity));
+    public void onPreRenderNametag(RenderLivingEvent.Specials.Pre<EntityLivingBase> event) {
+        NametagRenderContext.prepare(event.entity, config);
     }
 
     @SubscribeEvent
-    public void onPostRenderNametag(
-        RenderLivingEvent.Specials.Post<EntityLivingBase> event
-    ) {
+    public void onPostRenderNametag(RenderLivingEvent.Specials.Post<EntityLivingBase> event) {
         NametagRenderContext.clear();
     }
-
-    private OneColor resolveNametagColor(EntityLivingBase entity) {
-        if (!config.coloredNametagBackgrounds) {
-            return null;
-        }
-
-        return TeamHitboxColorResolver.resolveTeamHitboxColor(entity, config, 255);
-    }
-
 }

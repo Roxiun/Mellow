@@ -2,9 +2,9 @@ package com.roxiun.mellow.test;
 
 import com.mojang.authlib.GameProfile;
 import com.roxiun.mellow.Mellow;
-import com.roxiun.mellow.api.hypixel.HypixelFeatures;
-import com.roxiun.mellow.data.TabStats;
-import com.roxiun.mellow.feature.replay.ReplayNetworkManager;
+import com.roxiun.mellow.gamestate.HypixelFeatures;
+import com.roxiun.mellow.cache.TabStats;
+import com.roxiun.mellow.feature.replay.ReplayNetHandlerPlayClient;
 import com.roxiun.mellow.feature.stats.tab.*;
 import com.roxiun.mellow.gamestate.*;
 import java.util.*;
@@ -67,7 +67,7 @@ final class TabIntegrationSmokeTest {
 *///?}
         IChatComponent oldHeader = accessor.mellow$getHeader(), oldFooter = accessor.mellow$getFooter();
         List<NetworkPlayerInfo> players = new ArrayList<>();
-        NetHandlerPlayClient net = new NetHandlerPlayClient(mc, null, new ReplayNetworkManager() {
+        NetHandlerPlayClient net = new NetHandlerPlayClient(mc, null, new ReplayNetHandlerPlayClient.OfflineNetworkManager() {
             @Override public java.net.SocketAddress getRemoteAddress() {
                 return new java.net.InetSocketAddress("127.0.0.1", 25565);
             }

@@ -112,8 +112,8 @@ public final class ForgeClientSmokeTest {
                     .getAnnotation(cc.polyfrost.oneconfig.config.annotations.Dropdown.class).options();
                 for (int index = 0; index < labels.length; index++) {
                     int actual = field.equals("maxResults")
-                        ? com.roxiun.mellow.feature.nicks.DenickSearchOptions.limit(index)
-                        : com.roxiun.mellow.feature.nicks.DenickSearchOptions.range(index);
+                        ? com.roxiun.mellow.feature.nicks.DenickQuery.limit(index)
+                        : com.roxiun.mellow.feature.nicks.DenickQuery.range(index);
                     require(actual == Integer.parseInt(labels[index]), "Denick lookup disagrees with its label");
                 }
             }

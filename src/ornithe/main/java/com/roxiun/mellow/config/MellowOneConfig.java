@@ -1,20 +1,27 @@
 package com.roxiun.mellow.config;
 
+import com.roxiun.mellow.Mellow;
+import com.roxiun.mellow.hud.BedwarsUpgradesTrapsHUD;
+import com.roxiun.mellow.hud.DiamondCounterHUD;
+import com.roxiun.mellow.hud.EmeraldCounterHUD;
+import com.roxiun.mellow.stats.GameRegistry;
+import com.roxiun.mellow.stats.StatScope;
+import java.util.function.Consumer;
+import java.util.function.Supplier;
+import net.minecraft.client.Minecraft;
 import org.polyfrost.oneconfig.api.config.v1.Config;
 import org.polyfrost.oneconfig.api.config.v1.Property;
 import org.polyfrost.oneconfig.api.config.v1.Tree;
 import org.polyfrost.oneconfig.api.config.v1.annotations.Button;
 import org.polyfrost.oneconfig.api.config.v1.annotations.Checkbox;
-import org.polyfrost.oneconfig.api.config.v1.annotations.Dropdown;
 import org.polyfrost.oneconfig.api.config.v1.annotations.DraggableList;
+import org.polyfrost.oneconfig.api.config.v1.annotations.Dropdown;
 import org.polyfrost.oneconfig.api.config.v1.annotations.Include;
 import org.polyfrost.oneconfig.api.config.v1.annotations.Number;
 import org.polyfrost.oneconfig.api.config.v1.annotations.Switch;
 import org.polyfrost.oneconfig.api.config.v1.annotations.Text;
-import com.roxiun.mellow.Mellow;
-import com.roxiun.mellow.hud.BedwarsUpgradesTrapsHUD;
-import com.roxiun.mellow.hud.DiamondCounterHUD;
-import com.roxiun.mellow.hud.EmeraldCounterHUD;
+import org.polyfrost.oneconfig.api.hud.v1.HudManager;
+import org.polyfrost.oneconfig.utils.v1.NetworkUtils;
 
 public class MellowOneConfig extends Config {
 
@@ -28,7 +35,7 @@ public class MellowOneConfig extends Config {
         category = "Stats",
         subcategory = "General"
     )
-    public int statsProvider = 5; // Smart Keyless
+    public int statsProvider = 5;
 
     @Include
     public boolean smartKeylessMigrated;
@@ -87,57 +94,11 @@ public class MellowOneConfig extends Config {
     @Dropdown(
         title = "Minimum Stars to Fetch WS",
         options = {
-            "None",
-            "100",
-            "200",
-            "300",
-            "400",
-            "500",
-            "600",
-            "700",
-            "800",
-            "900",
-            "1000",
-            "1100",
-            "1200",
-            "1300",
-            "1400",
-            "1500",
-            "1600",
-            "1700",
-            "1800",
-            "1900",
-            "2000",
-            "2100",
-            "2200",
-            "2300",
-            "2400",
-            "2500",
-            "2600",
-            "2700",
-            "2800",
-            "2900",
-            "3000",
-            "3100",
-            "3200",
-            "3300",
-            "3400",
-            "3500",
-            "3600",
-            "3700",
-            "3800",
-            "3900",
-            "4000",
-            "4100",
-            "4200",
-            "4300",
-            "4400",
-            "4500",
-            "4600",
-            "4700",
-            "4800",
-            "4900",
-            "5000",
+            "None", "100", "200", "300", "400", "500", "600", "700", "800", "900", "1000",
+            "1100", "1200", "1300", "1400", "1500", "1600", "1700", "1800", "1900", "2000",
+            "2100", "2200", "2300", "2400", "2500", "2600", "2700", "2800", "2900", "3000",
+            "3100", "3200", "3300", "3400", "3500", "3600", "3700", "3800", "3900", "4000",
+            "4100", "4200", "4300", "4400", "4500", "4600", "4700", "4800", "4900", "5000"
         },
         category = "Stats",
         subcategory = "Hidden Winstreaks"
@@ -147,24 +108,8 @@ public class MellowOneConfig extends Config {
     @Dropdown(
         title = "Minimum FKDR to Fetch WS",
         options = {
-            "None",
-            "1",
-            "2",
-            "3",
-            "4",
-            "5",
-            "10",
-            "15",
-            "20",
-            "25",
-            "30",
-            "40",
-            "50",
-            "60",
-            "70",
-            "80",
-            "90",
-            "100",
+            "None", "1", "2", "3", "4", "5", "10", "15", "20", "25",
+            "30", "40", "50", "60", "70", "80", "90", "100"
         },
         category = "Stats",
         subcategory = "Hidden Winstreaks"
@@ -195,7 +140,6 @@ public class MellowOneConfig extends Config {
         category = "Tab Stats",
         subcategory = "General"
     )
-    // Keep the saved key so existing preferences survive the smarter name styling.
     public boolean showRanksInGameTabStats = true;
 
     @Switch(title = "Extended Tab Stats View", category = "Tab Stats", subcategory = "Extended View")
@@ -211,7 +155,7 @@ public class MellowOneConfig extends Config {
 
     @Dropdown(
         title = "Style",
-        options = {"Extended Tabs", "Extended Tabs Clean"},
+        options = { "Extended Tabs", "Extended Tabs Clean" },
         description = "Extended Tabs adds shaded rows and spacing. Clean keeps the compact layout.",
         category = "Tab Stats",
         subcategory = "Extended View"
@@ -228,7 +172,7 @@ public class MellowOneConfig extends Config {
 
     @Dropdown(
         title = "Column Headers",
-        options = {"Bold", "Normal", "Off"},
+        options = { "Bold", "Normal", "Off" },
         description = "Style of the extended tab's column headings.",
         category = "Tab Stats",
         subcategory = "Extended View"
@@ -245,12 +189,7 @@ public class MellowOneConfig extends Config {
 
     @Dropdown(
         title = "Extended Team Column Mode",
-        options = {
-            "Combine With Stars",
-            "Own Column",
-            "Hide Team Header",
-            "Combine With Name",
-        },
+        options = { "Combine With Stars", "Own Column", "Hide Team Header", "Combine With Name" },
         category = "Tab Stats",
         subcategory = "Extended View"
     )
@@ -270,102 +209,83 @@ public class MellowOneConfig extends Config {
     @DraggableList(
         title = "BedWars Stat Order",
         description = "Drag stats to change their order. Uncheck a stat to hide it.",
-        category = "Tab Stats",
-        subcategory = "Stat Order",
-        checkable = true,
-        options = {"Team", "Stars", "Name", "FKDR", "Winstreak", "WLR", "BBLR", "Wins", "Beds", "Finals", "HP", "Tags", "Ping"}
+        category = "Tab Stats", subcategory = "Stat Order", checkable = true,
+        options = { "Team", "Stars", "Name", "FKDR", "Winstreak", "WLR", "BBLR", "Wins", "Beds", "Finals", "HP", "Tags", "Ping" }
     )
-    public String[] bedwarsStatOrder = {"Team", "Stars", "Name", "FKDR", "Winstreak", "HP"};
+    public String[] bedwarsStatOrder = { "Team", "Stars", "Name", "FKDR", "Winstreak", "HP" };
 
     @DraggableList(
         title = "SkyWars Stat Order",
         description = "Drag stats to change their order. Uncheck a stat to hide it.",
-        category = "Tab Stats",
-        subcategory = "Stat Order",
-        checkable = true,
-        options = {"Team", "Level", "Name", "KDR", "WLR", "Wins", "Kills", "HP", "Tags", "Ping"}
+        category = "Tab Stats", subcategory = "Stat Order", checkable = true,
+        options = { "Team", "Level", "Name", "KDR", "WLR", "Wins", "Kills", "HP", "Tags", "Ping" }
     )
-    public String[] skywarsStatOrder = {"Team", "Level", "Name", "KDR", "WLR", "HP"};
+    public String[] skywarsStatOrder = { "Team", "Level", "Name", "KDR", "WLR", "HP" };
 
     @DraggableList(
         title = "Duels Stat Order",
         description = "Drag stats to change their order. Uncheck a stat to hide it.",
-        category = "Tab Stats",
-        subcategory = "Stat Order",
-        checkable = true,
-        options = {"Team", "Division", "Name", "KDR", "WLR", "Wins", "Losses", "Kills", "Deaths", "Winstreak", "HP", "Tags", "Ping"}
+        category = "Tab Stats", subcategory = "Stat Order", checkable = true,
+        options = { "Team", "Division", "Name", "KDR", "WLR", "Wins", "Losses", "Kills", "Deaths", "Winstreak", "HP", "Tags", "Ping" }
     )
-    public String[] duelsStatOrder = {"Team", "Division", "Name", "KDR", "WLR", "Wins", "Losses", "Kills", "Deaths", "HP"};
+    public String[] duelsStatOrder = { "Team", "Division", "Name", "KDR", "WLR", "Wins", "Losses", "Kills", "Deaths", "HP" };
 
     @DraggableList(
         title = "Build Battle Stat Order",
         description = "Drag stats to change their order. Uncheck a stat to hide it.",
         category = "Tab Stats", subcategory = "Stat Order", checkable = true,
-        options = {"Team", "Title", "Name", "Wins", "HP", "Tags", "Ping"}
+        options = { "Team", "Title", "Name", "Wins", "HP", "Tags", "Ping" }
     )
-    public String[] buildBattleStatOrder = {"Team", "Title", "Name", "Wins"};
+    public String[] buildBattleStatOrder = { "Team", "Title", "Name", "Wins" };
 
     @DraggableList(
         title = "TNT Run Stat Order",
         description = "Drag stats to change their order. Uncheck a stat to hide it.",
         category = "Tab Stats", subcategory = "Stat Order", checkable = true,
-        options = {"Team", "Wins", "Name", "Ratio", "HP", "Tags", "Ping"}
+        options = { "Team", "Wins", "Name", "Ratio", "HP", "Tags", "Ping" }
     )
-    public String[] tntRunStatOrder = {"Team", "Name", "Wins", "Ratio"};
+    public String[] tntRunStatOrder = { "Team", "Name", "Wins", "Ratio" };
 
     @DraggableList(
         title = "TNT Tag Stat Order",
         description = "Drag stats to change their order. Uncheck a stat to hide it.",
         category = "Tab Stats", subcategory = "Stat Order", checkable = true,
-        options = {"Team", "Wins", "Name", "HP", "Tags", "Ping"}
+        options = { "Team", "Wins", "Name", "HP", "Tags", "Ping" }
     )
-    public String[] tntTagStatOrder = {"Team", "Name", "Wins"};
+    public String[] tntTagStatOrder = { "Team", "Name", "Wins" };
 
     @DraggableList(
         title = "Bow Spleef Stat Order",
         description = "Drag stats to change their order. Uncheck a stat to hide it.",
         category = "Tab Stats", subcategory = "Stat Order", checkable = true,
-        options = {"Team", "Wins", "Name", "Deaths", "Ratio", "HP", "Tags", "Ping"}
+        options = { "Team", "Wins", "Name", "Deaths", "Ratio", "HP", "Tags", "Ping" }
     )
-    public String[] bowSpleefStatOrder = {"Team", "Name", "Wins", "Deaths", "Ratio"};
+    public String[] bowSpleefStatOrder = { "Team", "Name", "Wins", "Deaths", "Ratio" };
 
     @DraggableList(
         title = "Murder Mystery Stat Order",
         description = "Drag stats to change their order. Uncheck a stat to hide it.",
         category = "Tab Stats", subcategory = "Stat Order", checkable = true,
-        options = {"Team", "Wins", "Name", "Kills", "Games", "HP", "Tags", "Ping"}
+        options = { "Team", "Wins", "Name", "Kills", "Games", "HP", "Tags", "Ping" }
     )
-    public String[] murderMysteryStatOrder = {"Team", "Name", "Wins", "Kills", "Games"};
+    public String[] murderMysteryStatOrder = { "Team", "Name", "Wins", "Kills", "Games" };
 
-    @Checkbox(
-        description = "Toggle separator between stats",
-        title = "Between 1st and 2nd",
-        category = "Tab Stats",
-        subcategory = "Standard View"
-    )
+    @Checkbox(description = "Toggle separator between stats", title = "Between 1st and 2nd", category = "Tab Stats", subcategory = "Standard View")
     public boolean showDot12 = false;
-
     @Checkbox(title = "Between 2nd and 3rd", category = "Tab Stats", subcategory = "Standard View")
     public boolean showDot23 = false;
-
     @Checkbox(title = "Between 3rd and 4th", category = "Tab Stats", subcategory = "Standard View")
     public boolean showDot34 = true;
-
     @Checkbox(title = "Between 4th and 5th", category = "Tab Stats", subcategory = "Standard View")
     public boolean showDot45 = true;
-
     @Checkbox(title = "Between 5th and 6th", category = "Tab Stats", subcategory = "Standard View")
     public boolean showDot56 = true;
-
     @Checkbox(title = "Between 6th and 7th", category = "Tab Stats", subcategory = "Standard View")
     public boolean showDot67 = true;
-
     @Checkbox(title = "Between 7th and 8th", category = "Tab Stats", subcategory = "Standard View")
     public boolean showDot78 = true;
-
     @Checkbox(title = "Between 8th and 9th", category = "Tab Stats", subcategory = "Standard View")
     public boolean showDot89 = true;
-
     @Checkbox(title = "Between 9th and 10th", category = "Tab Stats", subcategory = "Standard View")
     public boolean showDot910 = true;
 
@@ -410,12 +330,7 @@ public class MellowOneConfig extends Config {
     )
     public boolean autoLeaveBlacklistedPregameChat = false;
 
-    @Text(
-        title = "Auto Leave Command",
-        multiline = false,
-        category = "Tags & Blacklists",
-        subcategory = "Pregame Auto Leave"
-    )
+    @Text(title = "Auto Leave Command", multiline = false, category = "Tags & Blacklists", subcategory = "Pregame Auto Leave")
     public String autoLeaveBlacklistedPregameCommand = "/lobby";
 
     @Switch(
@@ -440,17 +355,14 @@ public class MellowOneConfig extends Config {
     @Switch(title = "Show Xadia Tags in Tab", category = "Tags & Blacklists", subcategory = "Xadia")
     public boolean showXadiaTagsInTab = true;
 
-    @Switch(
-        description = "Hide unverified public reports.",
-        title = "Verified Tags Only",
-        category = "Tags & Blacklists",
-        subcategory = "Xadia"
-    )
+    @Switch(description = "Hide unverified public reports.", title = "Verified Tags Only", category = "Tags & Blacklists", subcategory = "Xadia")
     public boolean xadiaVerifiedOnly = false;
 
     @Switch(
         description = "Look up Watcher tags. Get a personal key with /apikey in discord.gg/watchertag and add it in API Keys > Watcher.",
-        title = "Enable Watcher", category = "Tags & Blacklists", subcategory = "Watcher"
+        title = "Enable Watcher",
+        category = "Tags & Blacklists",
+        subcategory = "Watcher"
     )
     public boolean watcher = false;
 
@@ -476,237 +388,130 @@ public class MellowOneConfig extends Config {
     )
     public boolean numberDenickerFuzzy = true;
 
-    @Number(
-        title = "Minimum Finals to Check",
-        min = 0,
-        max = 500000,
-        category = "Denicker",
-        subcategory = "Automatic Number Denicker"
-    )
+    @Number(title = "Minimum Finals to Check", min = 0, max = 500000, category = "Denicker", subcategory = "Automatic Number Denicker")
     public int minFinalsForDenick = 15000;
 
-    @Dropdown(
-        title = "Finals Range",
-        options = { "0", "50", "100", "200", "500" },
-        category = "Denicker",
-        subcategory = "Search",
-        description = "Used by automatic number denicking and the /denick command."
-    )
-    public int finalsRange = 3; // Index for 200
+    @Dropdown(title = "Finals Range", options = { "0", "50", "100", "200", "500" }, category = "Denicker", subcategory = "Search",
+        description = "Used by automatic number denicking and the /denick command.")
+    public int finalsRange = 3;
 
-    @Dropdown(
-        title = "Beds Range",
-        options = { "0", "50", "100", "200", "500" },
-        category = "Denicker",
-        subcategory = "Search",
-        description = "Used by automatic number denicking and the /denick command."
-    )
-    public int bedsRange = 1; // Index for 50
+    @Dropdown(title = "Beds Range", options = { "0", "50", "100", "200", "500" }, category = "Denicker", subcategory = "Search",
+        description = "Used by automatic number denicking and the /denick command.")
+    public int bedsRange = 1;
 
-    @Dropdown(
-        title = "Max Results",
-        options = { "5", "10", "20" },
-        category = "Denicker",
-        subcategory = "Search",
-        description = "Used by automatic number denicking and the /denick command."
-    )
-    public int maxResults = 0; // Index for 5
+    @Dropdown(title = "Max Results", options = { "5", "10", "20" }, category = "Denicker", subcategory = "Search",
+        description = "Used by automatic number denicking and the /denick command.")
+    public int maxResults = 0;
 
-    @Switch(
-        title = "Request Popups",
-        description = "Shows accept/deny popups for incoming friend requests and party invites.",
-        category = "Requests",
-        subcategory = "General"
-    )
+    @Switch(title = "Request Popups", description = "Shows accept/deny popups for incoming friend requests and party invites.", category = "Requests", subcategory = "General")
     public boolean requestPopupsEnabled = true;
 
-    @Switch(
-        title = "Friend Request Popups",
-        description = "Shows popups for incoming friend requests.",
-        category = "Requests",
-        subcategory = "General"
-    )
+    @Switch(title = "Friend Request Popups", description = "Shows popups for incoming friend requests.", category = "Requests", subcategory = "General")
     public boolean friendRequestPopupsEnabled = true;
 
-    @Switch(
-        title = "Party Invite Popups",
-        description = "Shows popups for incoming party invites.",
-        category = "Requests",
-        subcategory = "General"
-    )
+    @Switch(title = "Party Invite Popups", description = "Shows popups for incoming party invites.", category = "Requests", subcategory = "General")
     public boolean partyInvitePopupsEnabled = true;
 
-    @Switch(
-        title = "Popup Sound",
-        description = "Play a pling sound when a new request popup is received.",
-        category = "Requests",
-        subcategory = "Appearance & Sound"
-    )
+    @Switch(title = "Popup Sound", description = "Play a pling sound when a new request popup is received.", category = "Requests", subcategory = "Appearance & Sound")
     public boolean requestPopupSoundEnabled = true;
 
-    @Dropdown(
-        title = "Popup Position",
-        options = { "Top-center", "Top-right", "Bottom-right" },
-        category = "Requests",
-        subcategory = "Appearance & Sound"
-    )
+    @Dropdown(title = "Popup Position", options = { "Top-center", "Top-right", "Bottom-right" }, category = "Requests", subcategory = "Appearance & Sound")
     public int requestPopupPosition = 0;
 
-    @Number(
-        title = "Popup Duration (seconds)",
-        min = 2,
-        max = 30,
-        category = "Requests",
-        subcategory = "Appearance & Sound"
-    )
+    @Number(title = "Popup Duration (seconds)", min = 2, max = 30, category = "Requests", subcategory = "Appearance & Sound")
     public int requestPopupDurationSeconds = 10;
 
     @Switch(title = "Colored Hitboxes", category = "Hitboxes & Nametags", subcategory = "Hitboxes")
     public boolean coloredHitboxes = true;
-
     @Switch(title = "Affect Vanilla F3+B", category = "Hitboxes & Nametags", subcategory = "Hitboxes")
     public boolean coloredHitboxesAffectVanillaDebug = true;
-
     @Switch(title = "Affect PolyHitbox", category = "Hitboxes & Nametags", subcategory = "Hitboxes")
     public boolean coloredHitboxesAffectPolyHitbox = true;
 
     @Switch(title = "Colored Nametag Backgrounds", category = "Hitboxes & Nametags", subcategory = "Nametags")
     public boolean coloredNametagBackgrounds = false;
-
     @Switch(title = "Affect PolyNametag", category = "Hitboxes & Nametags", subcategory = "Nametags")
     public boolean coloredNametagAffectPolyNametag = true;
 
-    @Dropdown(
-        title = "Hue Mode",
-        options = { "Offset", "Static" },
-        category = "Hitboxes & Nametags",
-        subcategory = "Colours"
-    )
+    @Dropdown(title = "Hue Mode", options = { "Offset", "Static" }, category = "Hitboxes & Nametags", subcategory = "Colours")
     public int hitboxHueMode = 0;
-
     @Number(title = "Hue Value", min = 0, max = 360, category = "Hitboxes & Nametags", subcategory = "Colours")
     public int hitboxHueValue = 0;
-
     @Number(title = "Hue Offset", min = -180, max = 180, category = "Hitboxes & Nametags", subcategory = "Colours")
     public int hitboxHueOffset = 0;
 
-    @Dropdown(
-        title = "Saturation Mode",
-        options = { "Offset", "Static" },
-        category = "Hitboxes & Nametags",
-        subcategory = "Colours"
-    )
+    @Dropdown(title = "Saturation Mode", options = { "Offset", "Static" }, category = "Hitboxes & Nametags", subcategory = "Colours")
     public int hitboxSaturationMode = 0;
-
     @Number(title = "Saturation Value", min = 0, max = 100, category = "Hitboxes & Nametags", subcategory = "Colours")
     public int hitboxSaturationValue = 100;
-
     @Number(title = "Saturation Offset", min = -100, max = 100, category = "Hitboxes & Nametags", subcategory = "Colours")
     public int hitboxSaturationOffset = 0;
 
-    @Dropdown(
-        title = "Brightness Mode",
-        options = { "Offset", "Static" },
-        category = "Hitboxes & Nametags",
-        subcategory = "Colours"
-    )
+    @Dropdown(title = "Brightness Mode", options = { "Offset", "Static" }, category = "Hitboxes & Nametags", subcategory = "Colours")
     public int hitboxBrightnessMode = 0;
-
     @Number(title = "Brightness Value", min = 0, max = 100, category = "Hitboxes & Nametags", subcategory = "Colours")
     public int hitboxBrightnessValue = 100;
-
     @Number(title = "Brightness Offset", min = -100, max = 100, category = "Hitboxes & Nametags", subcategory = "Colours")
     public int hitboxBrightnessOffset = 0;
 
-    @Switch(
-        title = "Record Bedwars Replays",
-        category = "Replays",
-        subcategory = "Recording",
-        description = "Automatically records Hypixel Bedwars sessions into offline replay files."
-    )
+    @Switch(title = "Record Bedwars Replays", category = "Replays", subcategory = "Recording",
+        description = "Automatically records Hypixel Bedwars sessions into offline replay files.")
     public boolean enableReplayRecording = false;
-
-    @Switch(
-        title = "Store Chat In Replays",
-        category = "Replays",
-        subcategory = "Recording",
-        description = "Persists received chat messages alongside replay packets."
-    )
+    @Switch(title = "Store Chat In Replays", category = "Replays", subcategory = "Recording",
+        description = "Persists received chat messages alongside replay packets.")
     public boolean recordChatInReplays = true;
-
-    @Number(
-        title = "Max Stored Replays",
+    @Number(title = "Max Stored Replays",
         description = "When a recording is saved, oldest replays are deleted if this limit is exceeded. Set to 0 for unlimited.",
-        min = 0,
-        max = 500,
-        category = "Replays",
-        subcategory = "Storage"
-    )
+        min = 0, max = 500, category = "Replays", subcategory = "Storage")
     public int maxStoredReplays = 0;
 
     @Switch(title = "Enable Anticheat", category = "Anticheat", subcategory = "General")
     public boolean anticheatEnabled = false;
-
     @Switch(title = "NoSlow Check", category = "Anticheat", subcategory = "Checks")
     public boolean noSlowCheckEnabled = true;
-
     @Switch(title = "AutoBlock Check", category = "Anticheat", subcategory = "Checks")
     public boolean autoBlockCheckEnabled = true;
-
     @Switch(title = "Eagle Check", category = "Anticheat", subcategory = "Checks")
     public boolean eagleCheckEnabled = false;
-
     @Switch(title = "Scaffold Check", category = "Anticheat", subcategory = "Checks")
     public boolean scaffoldCheckEnabled = false;
-
-    @Switch(
-        title = "Verbose Alerts",
-        description = "Show detailed anticheat info (debug reason + VL) in alerts.",
-        category = "Anticheat",
-        subcategory = "Alerts"
-    )
+    @Switch(title = "Verbose Alerts", description = "Show detailed anticheat info (debug reason + VL) in alerts.", category = "Anticheat", subcategory = "Alerts")
     public boolean anticheatVerbose = false;
-
     @Number(title = "Violation Level", min = 1, max = 100, category = "Anticheat", subcategory = "Alerts")
     public int anticheatVl = 10;
-
     @Number(title = "Cooldown (seconds)", min = 1, max = 60, category = "Anticheat", subcategory = "Alerts")
     public int anticheatCooldown = 5;
 
     // Credentials are edited through masked input screens.
-
-    @Include
-    public String hypixelApiKey = "";
-
-    @Include
-    public String auroraApiKey = "";
-
-    @Include
-    public String lunaPingApiKey = "";
-
-    @Include
-    public String urchinKey = "";
-
-    @Include
-    public String xadiaKey = "";
-
-    @Include
-    public String watcherKey = "";
+    @Include public String hypixelApiKey = "";
+    @Include public String auroraApiKey = "";
+    @Include public String lunaPingApiKey = "";
+    @Include public String urchinKey = "";
+    @Include public String xadiaKey = "";
+    @Include public String watcherKey = "";
 
     public EmeraldCounterHUD emeraldCounterHUD = new EmeraldCounterHUD();
     public DiamondCounterHUD diamondCounterHUD = new DiamondCounterHUD();
     public BedwarsUpgradesTrapsHUD upgradesTrapsHUD = new BedwarsUpgradesTrapsHUD();
 
-    public String getCoralApiKey() {
-        return urchinKey;
-    }
+    public String getCoralApiKey() { return urchinKey; }
+    public boolean isCoralEnabled() { return urchin; }
+    public boolean shouldShowCoralTagsInTab() { return showUrchinTagsInTab; }
 
-    public boolean isCoralEnabled() {
-        return urchin;
-    }
-
-    public boolean shouldShowCoralTagsInTab() {
-        return showUrchinTagsInTab;
+    public int[] getConfiguredStats(StatScope scope) {
+        switch (scope) {
+            case BEDWARS: return StatOrder.toColumns(StatOrder.BEDWARS, bedwarsStatOrder);
+            case SKYWARS: return StatOrder.toColumns(StatOrder.SKYWARS, skywarsStatOrder);
+            case DUELS: return StatOrder.toColumns(StatOrder.DUELS, duelsStatOrder);
+            case BUILD_BATTLE: return StatOrder.toColumns(StatOrder.BUILD_BATTLE, buildBattleStatOrder);
+            case TNT_RUN: return StatOrder.toColumns(StatOrder.TNT_RUN, tntRunStatOrder);
+            case TNT_TAG: return StatOrder.toColumns(StatOrder.TNT_TAG, tntTagStatOrder);
+            case BOW_SPLEEF: return StatOrder.toColumns(StatOrder.BOW_SPLEEF, bowSpleefStatOrder);
+            case MURDER_MYSTERY: return StatOrder.toColumns(StatOrder.MURDER_MYSTERY, murderMysteryStatOrder);
+            default:
+                var game = GameRegistry.find(scope);
+                return game == null ? new int[0] : game.defaultColumns();
+        }
     }
 
     @Button(
@@ -717,17 +522,15 @@ public class MellowOneConfig extends Config {
         subcategory = "Setup"
     )
     public void auroraLinkButton() {
-        org.polyfrost.oneconfig.utils.v1.NetworkUtils.browseLink(
-            "https://discord.com/oauth2/authorize?client_id=1244205279697174539"
-        );
+        NetworkUtils.browseLink("https://discord.com/oauth2/authorize?client_id=1244205279697174539");
     }
 
     public MellowOneConfig() {
         super("mellow-v1.json", Mellow.NAME, Category.HYPIXEL);
         initialize(false);
-        org.polyfrost.oneconfig.api.hud.v1.HudManager.INSTANCE.register(emeraldCounterHUD, id);
-        org.polyfrost.oneconfig.api.hud.v1.HudManager.INSTANCE.register(diamondCounterHUD, id);
-        org.polyfrost.oneconfig.api.hud.v1.HudManager.INSTANCE.register(upgradesTrapsHUD, id);
+        HudManager.INSTANCE.register(emeraldCounterHUD, id);
+        HudManager.INSTANCE.register(diamondCounterHUD, id);
+        HudManager.INSTANCE.register(upgradesTrapsHUD, id);
     }
 
     @Override
@@ -748,7 +551,12 @@ public class MellowOneConfig extends Config {
         if (tree != null) return;
         smartKeylessMigrated = false;
         super.initialize(byConfigManager);
-        boolean changed = ConfigValidation.sanitize(this);
+        boolean changed = false;
+        if (pingProvider == 3) {
+            pingProvider = 0;
+            changed = true;
+        }
+        changed |= ConfigValidation.sanitize(this);
         if (!smartKeylessMigrated) {
             if (statsProvider == 2 || statsProvider == 3) statsProvider = 5;
             smartKeylessMigrated = true;
@@ -764,17 +572,21 @@ public class MellowOneConfig extends Config {
         dependOn("enableReplayRecording", "recordChatInReplays");
         dependOn("printStats", "tags");
         dependOn("tabStats", "showStarsWithBrackets", "showNickWithBrackets", "showRanksInGameTabStats",
-            "extendedTabStatsView", "extendedTabStatsDoubleTapPin", "extendedTabStatsStyle", "extendedTabStatsInLobbies", "extendedTabStatsHeaders", "extendedTabStatsShowHeads",
-            "extendedTabStatsTeamColumnMode", "extendedTabStatsStripCombinedTeamPadding", "highlightTaggedPlayers",
-            "bedwarsStatOrder", "skywarsStatOrder", "duelsStatOrder", "buildBattleStatOrder", "tntRunStatOrder", "tntTagStatOrder", "bowSpleefStatOrder", "murderMysteryStatOrder", "showDot12", "showDot23", "showDot34",
-            "showDot45", "showDot56", "showDot67", "showDot78", "showDot89", "showDot910",
+            "extendedTabStatsView", "extendedTabStatsDoubleTapPin", "extendedTabStatsStyle", "extendedTabStatsInLobbies",
+            "extendedTabStatsHeaders", "extendedTabStatsShowHeads", "extendedTabStatsTeamColumnMode",
+            "extendedTabStatsStripCombinedTeamPadding", "highlightTaggedPlayers",
+            "bedwarsStatOrder", "skywarsStatOrder", "duelsStatOrder", "buildBattleStatOrder",
+            "tntRunStatOrder", "tntTagStatOrder", "bowSpleefStatOrder", "murderMysteryStatOrder",
+            "showDot12", "showDot23", "showDot34", "showDot45", "showDot56",
+            "showDot67", "showDot78", "showDot89", "showDot910",
             "showUrchinTagsInTab", "showXadiaTagsInTab", "showWatcherTagsInTab");
-        dependOn("extendedTabStatsView", "extendedTabStatsDoubleTapPin", "extendedTabStatsStyle", "extendedTabStatsInLobbies", "extendedTabStatsHeaders",
-            "extendedTabStatsShowHeads", "extendedTabStatsTeamColumnMode", "extendedTabStatsStripCombinedTeamPadding",
-            "highlightTaggedPlayers");
+        dependOn("extendedTabStatsView", "extendedTabStatsDoubleTapPin", "extendedTabStatsStyle",
+            "extendedTabStatsInLobbies", "extendedTabStatsHeaders", "extendedTabStatsShowHeads",
+            "extendedTabStatsTeamColumnMode", "extendedTabStatsStripCombinedTeamPadding", "highlightTaggedPlayers");
         displayWhen("extendedTabStatsStripCombinedTeamPadding",
             () -> extendedTabStatsTeamColumnMode == 0 || extendedTabStatsTeamColumnMode == 3
-                ? Property.Display.SHOWN : Property.Display.HIDDEN, "extendedTabStatsTeamColumnMode");
+                ? Property.Display.SHOWN : Property.Display.HIDDEN,
+            "extendedTabStatsTeamColumnMode");
         dependOn("partyBlacklistWarning", "partyBlacklistWarningShowTagDetails");
         dependOn("pregameStats", "autoLeaveBlacklistedPregameChat", "autoLeaveBlacklistedPregameCommand");
         dependOn("autoLeaveBlacklistedPregameChat", "autoLeaveBlacklistedPregameCommand");
@@ -785,11 +597,12 @@ public class MellowOneConfig extends Config {
         dependOn("numberDenicker", "numberDenickerFuzzy", "minFinalsForDenick");
         dependOn("coloredHitboxes", "coloredHitboxesAffectVanillaDebug", "coloredHitboxesAffectPolyHitbox");
         dependOn("coloredNametagBackgrounds", "coloredNametagAffectPolyNametag");
-        for (String component : new String[]{"Hue", "Saturation", "Brightness"}) {
+        for (String component : new String[] { "Hue", "Saturation", "Brightness" }) {
             String mode = "hitbox" + component + "Mode";
-            for (String suffix : new String[]{"Mode", "Value", "Offset"}) {
+            for (String suffix : new String[] { "Mode", "Value", "Offset" }) {
                 displayWhen("hitbox" + component + suffix,
-                    () -> coloredHitboxes || coloredNametagBackgrounds ? Property.Display.SHOWN : Property.Display.DISABLED,
+                    () -> coloredHitboxes || coloredNametagBackgrounds
+                        ? Property.Display.SHOWN : Property.Display.DISABLED,
                     "coloredHitboxes", "coloredNametagBackgrounds");
             }
             displayWhen("hitbox" + component + "Value",
@@ -806,7 +619,7 @@ public class MellowOneConfig extends Config {
     }
 
     /** Listen to the actual parent properties, including those inside accordions. */
-    private void displayWhen(String field, java.util.function.Supplier<Property.Display> condition, String... parents) {
+    private void displayWhen(String field, Supplier<Property.Display> condition, String... parents) {
         Property<?> child = getProperty(field);
         child.addDisplayCondition(condition);
         for (String parent : parents) {
@@ -817,89 +630,29 @@ public class MellowOneConfig extends Config {
         }
     }
 
-    @Button(
-        description = "Manage all service API keys here. Feature-specific toggles remain in their own categories.",
-        title = "Hypixel API Key",
-        text = "Edit Key",
-        category = "API Keys",
-        subcategory = "Hypixel"
-    )
-    public void editHypixelKey() {
-        net.minecraft.client.Minecraft mc = net.minecraft.client.Minecraft.getMinecraft();
-        mc.addScheduledTask(() -> mc.displayGuiScreen(new ApiKeyScreen(mc.currentScreen, "Hypixel API Key", hypixelApiKey, value -> {
-            hypixelApiKey = value;
+    private void openKeyEditor(String title, String currentValue, Consumer<String> onSave) {
+        Minecraft mc = Minecraft.getMinecraft();
+        mc.addScheduledTask(() -> mc.displayGuiScreen(new ApiKeyScreen(mc.currentScreen, title, currentValue, value -> {
+            onSave.accept(value);
             save();
         })));
     }
 
-    @Button(
-        description = "Used by Number Denicker and /denick. Hidden winstreaks and Aurora ping do not need this key.",
-        title = "Aurora API Key",
-        text = "Edit Key",
-        category = "API Keys",
-        subcategory = "Aurora"
-    )
-    public void editAuroraKey() {
-        net.minecraft.client.Minecraft mc = net.minecraft.client.Minecraft.getMinecraft();
-        mc.addScheduledTask(() -> mc.displayGuiScreen(new ApiKeyScreen(mc.currentScreen, "Aurora API Key", auroraApiKey, value -> {
-            auroraApiKey = value;
-            save();
-        })));
-    }
+    @Button(description = "Used when Stats > General selects Hypixel Public API.", title = "Hypixel API Key", text = "Edit Key", category = "API Keys", subcategory = "Hypixel")
+    public void editHypixelKey() { openKeyEditor("Hypixel API Key", hypixelApiKey, v -> hypixelApiKey = v); }
 
-    @Button(
-        description = "Used when Stats > Ping selects Luna's API.",
-        title = "Luna API Key",
-        text = "Edit Key",
-        category = "API Keys",
-        subcategory = "Luna"
-    )
-    public void editLunaKey() {
-        net.minecraft.client.Minecraft mc = net.minecraft.client.Minecraft.getMinecraft();
-        mc.addScheduledTask(() -> mc.displayGuiScreen(new ApiKeyScreen(mc.currentScreen, "Luna API Key", lunaPingApiKey, value -> {
-            lunaPingApiKey = value;
-            save();
-        })));
-    }
+    @Button(description = "Used by Number Denicker and /denick. Hidden winstreaks and Aurora ping do not need this key.", title = "Aurora API Key", text = "Edit Key", category = "API Keys", subcategory = "Aurora")
+    public void editAuroraKey() { openKeyEditor("Aurora API Key", auroraApiKey, v -> auroraApiKey = v); }
 
-    @Button(
-        description = "Used by Tags & Blacklists > Coral.",
-        title = "Coral API Key",
-        text = "Edit Key",
-        category = "API Keys",
-        subcategory = "Coral"
-    )
-    public void editCoralKey() {
-        net.minecraft.client.Minecraft mc = net.minecraft.client.Minecraft.getMinecraft();
-        mc.addScheduledTask(() -> mc.displayGuiScreen(new ApiKeyScreen(mc.currentScreen, "Coral API Key", urchinKey, value -> {
-            urchinKey = value;
-            save();
-        })));
-    }
+    @Button(description = "Used when Stats > Ping selects Luna's API.", title = "Luna API Key", text = "Edit Key", category = "API Keys", subcategory = "Luna")
+    public void editLunaKey() { openKeyEditor("Luna API Key", lunaPingApiKey, v -> lunaPingApiKey = v); }
 
-    @Button(
-        description = "Used by Tags & Blacklists > Xadia.",
-        title = "Xadia API Key",
-        text = "Edit Key",
-        category = "API Keys",
-        subcategory = "Xadia"
-    )
-    public void editXadiaKey() {
-        net.minecraft.client.Minecraft mc = net.minecraft.client.Minecraft.getMinecraft();
-        mc.addScheduledTask(() -> mc.displayGuiScreen(new ApiKeyScreen(mc.currentScreen, "Xadia API Key", xadiaKey, value -> {
-            xadiaKey = value;
-            save();
-        })));
-    }
+    @Button(description = "Used by Tags & Blacklists > Coral.", title = "Coral API Key", text = "Edit Key", category = "API Keys", subcategory = "Coral")
+    public void editCoralKey() { openKeyEditor("Coral API Key", urchinKey, v -> urchinKey = v); }
 
-    @Button(description = "Used by Tags & Blacklists > Watcher. Get a key with /apikey in the Watcher Discord.",
-        title = "Watcher API Key", text = "Edit Key", category = "API Keys", subcategory = "Watcher")
-    public void editWatcherKey() {
-        net.minecraft.client.Minecraft mc = net.minecraft.client.Minecraft.getMinecraft();
-        mc.addScheduledTask(() -> mc.displayGuiScreen(new ApiKeyScreen(mc.currentScreen, "Watcher API Key", watcherKey, value -> {
-            watcherKey = value;
-            save();
-        })));
-    }
+    @Button(description = "Used by Tags & Blacklists > Xadia.", title = "Xadia API Key", text = "Edit Key", category = "API Keys", subcategory = "Xadia")
+    public void editXadiaKey() { openKeyEditor("Xadia API Key", xadiaKey, v -> xadiaKey = v); }
 
+    @Button(description = "Used by Tags & Blacklists > Watcher. Get a key with /apikey in the Watcher Discord.", title = "Watcher API Key", text = "Edit Key", category = "API Keys", subcategory = "Watcher")
+    public void editWatcherKey() { openKeyEditor("Watcher API Key", watcherKey, v -> watcherKey = v); }
 }
