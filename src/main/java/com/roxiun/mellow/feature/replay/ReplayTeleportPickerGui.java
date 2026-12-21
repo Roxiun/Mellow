@@ -8,7 +8,8 @@ import net.minecraft.client.gui.GuiScreen;
 import org.lwjgl.input.Keyboard;
 import org.lwjgl.input.Mouse;
 
-public class ReplayTeleportPickerGui extends GuiScreen {
+/** Team-grouped player teleport menu during replay playback. */
+public final class ReplayTeleportPickerGui extends GuiScreen {
 
     private static final int PANEL_WIDTH = 220;
     private static final int PANEL_HEIGHT = 180;
@@ -16,13 +17,8 @@ public class ReplayTeleportPickerGui extends GuiScreen {
 
     private final ReplayPlaybackSession session;
     private List<Row> rows = Collections.emptyList();
-    private int panelX;
-    private int panelY;
-    private int listX;
-    private int listY;
-    private int listWidth;
-    private int visibleRowCount;
-    private int scrollOffset;
+    private int panelX, panelY, listX, listY, listWidth, visibleRowCount, scrollOffset;
+    private int ticksSinceRefresh;
 
     public ReplayTeleportPickerGui(ReplayPlaybackSession session) {
         this.session = session;
@@ -41,93 +37,40 @@ public class ReplayTeleportPickerGui extends GuiScreen {
 
     @Override
     public void updateScreen() {
-        refreshRows();
+        if (++ticksSinceRefresh >= 10) {
+            ticksSinceRefresh = 0;
+            refreshRows();
+        }
     }
 
     @Override
     public void drawScreen(int mouseX, int mouseY, float partialTicks) {
         drawDefaultBackground();
         drawRect(panelX, panelY, panelX + PANEL_WIDTH, panelY + PANEL_HEIGHT, 0xE0101010);
-        drawRect(
-            panelX + 1,
-            panelY + 1,
-            panelX + PANEL_WIDTH - 1,
-            panelY + PANEL_HEIGHT - 1,
-            0xE0252530
-        );
-
-        drawCenteredString(
-            fontRendererObj,
-            "§dReplay Players",
-            panelX + (PANEL_WIDTH / 2),
-            panelY + 10,
-            0xFFFFFF
-        );
-        drawCenteredString(
-            fontRendererObj,
-            "§7Click a player to teleport",
-            panelX + (PANEL_WIDTH / 2),
-            panelY + PANEL_HEIGHT - 14,
-            0xFFFFFF
-        );
+        drawRect(panelX + 1, panelY + 1, panelX + PANEL_WIDTH - 1, panelY + PANEL_HEIGHT - 1, 0xE0252530);
+        drawCenteredString(fontRendererObj, "§dReplay Players", panelX + PANEL_WIDTH / 2, panelY + 10, 0xFFFFFF);
+        drawCenteredString(fontRendererObj, "§7Click a player to teleport", panelX + PANEL_WIDTH / 2, panelY + PANEL_HEIGHT - 14, 0xFFFFFF);
 
         if (rows.isEmpty()) {
-            drawCenteredString(
-                fontRendererObj,
-                "§7No replay players available.",
-                panelX + (PANEL_WIDTH / 2),
-                panelY + (PANEL_HEIGHT / 2) - 4,
-                0xFFFFFF
-            );
+            drawCenteredString(fontRendererObj, "§7No replay players available.", panelX + PANEL_WIDTH / 2, panelY + PANEL_HEIGHT / 2 - 4, 0xFFFFFF);
             super.drawScreen(mouseX, mouseY, partialTicks);
             return;
         }
 
-        int endIndex = Math.min(rows.size(), scrollOffset + visibleRowCount);
-        for (int i = scrollOffset; i < endIndex; i++) {
+        int end = Math.min(rows.size(), scrollOffset + visibleRowCount);
+        for (int i = scrollOffset; i < end; i++) {
             Row row = rows.get(i);
-            int rowY = listY + ((i - scrollOffset) * ROW_HEIGHT);
-            boolean hovered = isInside(
-                mouseX,
-                mouseY,
-                listX - 2,
-                rowY - 1,
-                listWidth + 4,
-                ROW_HEIGHT
-            );
-
+            int rowY = listY + (i - scrollOffset) * ROW_HEIGHT;
+            boolean hovered = mouseX >= listX - 2 && mouseX < listX + listWidth + 2 && mouseY >= rowY - 1 && mouseY < rowY + ROW_HEIGHT - 1;
             if (row.targetName != null && hovered) {
-                drawRect(
-                    listX - 2,
-                    rowY - 1,
-                    listX + listWidth + 2,
-                    rowY + ROW_HEIGHT - 1,
-                    0x40FFFFFF
-                );
+                drawRect(listX - 2, rowY - 1, listX + listWidth + 2, rowY + ROW_HEIGHT - 1, 0x40FFFFFF);
             }
-
-            if (row.header) {
-                fontRendererObj.drawStringWithShadow(row.label, listX, rowY + 2, 0xFFFFFF);
-            } else {
-                fontRendererObj.drawStringWithShadow(
-                    row.label,
-                    listX + 6,
-                    rowY + 2,
-                    0xFFFFFF
-                );
-            }
+            fontRendererObj.drawStringWithShadow(row.label, row.header ? listX : listX + 6, rowY + 2, 0xFFFFFF);
         }
 
         if (rows.size() > visibleRowCount) {
-            drawCenteredString(
-                fontRendererObj,
-                "§8Mouse wheel to scroll",
-                panelX + (PANEL_WIDTH / 2),
-                panelY + PANEL_HEIGHT - 26,
-                0xFFFFFF
-            );
+            drawCenteredString(fontRendererObj, "§8Mouse wheel to scroll", panelX + PANEL_WIDTH / 2, panelY + PANEL_HEIGHT - 26, 0xFFFFFF);
         }
-
         super.drawScreen(mouseX, mouseY, partialTicks);
     }
 
@@ -138,17 +81,18 @@ public class ReplayTeleportPickerGui extends GuiScreen {
     /*protected void mouseClicked(int mouseX, int mouseY, int mouseButton) throws IOException {
     *///?}
         super.mouseClicked(mouseX, mouseY, mouseButton);
-        if (mouseButton != 0) {
-            return;
+        if (mouseButton != 0) return;
+        int end = Math.min(rows.size(), scrollOffset + visibleRowCount);
+        for (int i = scrollOffset; i < end; i++) {
+            Row row = rows.get(i);
+            if (row.targetName == null) continue;
+            int rowY = listY + (i - scrollOffset) * ROW_HEIGHT;
+            if (mouseX >= listX - 2 && mouseX < listX + listWidth + 2 && mouseY >= rowY - 1 && mouseY < rowY + ROW_HEIGHT - 1) {
+                session.teleportToPlayer(row.targetName);
+                mc.displayGuiScreen(null);
+                return;
+            }
         }
-
-        String selectedPlayer = getClickedPlayer(mouseX, mouseY);
-        if (selectedPlayer == null) {
-            return;
-        }
-
-        session.teleportToPlayer(selectedPlayer);
-        mc.displayGuiScreen(null);
     }
 
     @Override
@@ -159,16 +103,9 @@ public class ReplayTeleportPickerGui extends GuiScreen {
     *///?}
         super.handleMouseInput();
         int wheel = Mouse.getEventDWheel();
-        if (wheel == 0 || rows.size() <= visibleRowCount) {
-            return;
+        if (wheel != 0 && rows.size() > visibleRowCount) {
+            scrollOffset = Math.max(0, Math.min(rows.size() - visibleRowCount, scrollOffset + (wheel > 0 ? -1 : 1)));
         }
-
-        if (wheel > 0) {
-            scrollOffset--;
-        } else {
-            scrollOffset++;
-        }
-        clampScrollOffset();
     }
 
     @Override
@@ -177,10 +114,7 @@ public class ReplayTeleportPickerGui extends GuiScreen {
     //?} else {
     /*protected void keyTyped(char typedChar, int keyCode) throws IOException {
     *///?}
-        if (keyCode == Keyboard.KEY_ESCAPE) {
-            mc.displayGuiScreen(null);
-            return;
-        }
+        if (keyCode == Keyboard.KEY_ESCAPE) { mc.displayGuiScreen(null); return; }
         super.keyTyped(typedChar, keyCode);
     }
 
@@ -190,77 +124,34 @@ public class ReplayTeleportPickerGui extends GuiScreen {
     }
 
     private void refreshRows() {
-        rows = buildRows(session.getTeleportTargets());
-        clampScrollOffset();
-    }
-
-    private List<Row> buildRows(List<ReplayPlaybackSession.TeleportTarget> targets) {
+        List<ReplayPlaybackSession.TeleportTarget> targets = session.getTeleportTargets();
         if (targets.isEmpty()) {
-            return Collections.emptyList();
-        }
-
-        List<Row> nextRows = new ArrayList<>();
-        String lastTeamSortKey = "";
-        for (ReplayPlaybackSession.TeleportTarget target : targets) {
-            if (!target.getTeamSortKey().equals(lastTeamSortKey)) {
-                nextRows.add(Row.header(target.getTeamLabel()));
-                lastTeamSortKey = target.getTeamSortKey();
-            }
-            nextRows.add(Row.player(target.getDisplayName(), target.getName()));
-        }
-        return nextRows;
-    }
-
-    private String getClickedPlayer(int mouseX, int mouseY) {
-        int endIndex = Math.min(rows.size(), scrollOffset + visibleRowCount);
-        for (int i = scrollOffset; i < endIndex; i++) {
-            Row row = rows.get(i);
-            if (row.targetName == null) {
-                continue;
-            }
-
-            int rowY = listY + ((i - scrollOffset) * ROW_HEIGHT);
-            if (isInside(mouseX, mouseY, listX - 2, rowY - 1, listWidth + 4, ROW_HEIGHT)) {
-                return row.targetName;
-            }
-        }
-        return null;
-    }
-
-    private void clampScrollOffset() {
-        int maxOffset = Math.max(0, rows.size() - visibleRowCount);
-        if (scrollOffset < 0) {
+            rows = Collections.emptyList();
             scrollOffset = 0;
-        } else if (scrollOffset > maxOffset) {
-            scrollOffset = maxOffset;
+            return;
         }
-    }
-
-    private boolean isInside(int mouseX, int mouseY, int x, int y, int width, int height) {
-        return mouseX >= x &&
-        mouseY >= y &&
-        mouseX < x + width &&
-        mouseY < y + height;
+        List<Row> built = new ArrayList<>();
+        String lastKey = "";
+        for (ReplayPlaybackSession.TeleportTarget target : targets) {
+            if (!target.getTeamSortKey().equals(lastKey)) {
+                built.add(new Row(true, target.getTeamLabel(), null));
+                lastKey = target.getTeamSortKey();
+            }
+            built.add(new Row(false, target.getDisplayName(), target.getName()));
+        }
+        rows = built;
+        scrollOffset = Math.max(0, Math.min(Math.max(0, rows.size() - visibleRowCount), scrollOffset));
     }
 
     private static final class Row {
+        final boolean header;
+        final String label;
+        final String targetName;
 
-        private final boolean header;
-        private final String label;
-        private final String targetName;
-
-        private Row(boolean header, String label, String targetName) {
+        Row(boolean header, String label, String targetName) {
             this.header = header;
             this.label = label;
             this.targetName = targetName;
-        }
-
-        private static Row header(String label) {
-            return new Row(true, label, null);
-        }
-
-        private static Row player(String label, String targetName) {
-            return new Row(false, label, targetName);
         }
     }
 }
