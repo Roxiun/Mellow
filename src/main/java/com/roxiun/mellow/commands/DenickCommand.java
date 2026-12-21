@@ -1,19 +1,19 @@
 package com.roxiun.mellow.commands;
 
-import com.roxiun.mellow.api.aurora.AuroraApi;
+import com.roxiun.mellow.api.supplemental.AuroraApi;
 import com.roxiun.mellow.config.MellowOneConfig;
-import com.roxiun.mellow.feature.nicks.DenickSearchOptions;
-import com.roxiun.mellow.core.async.AsyncExecutor;
-import com.roxiun.mellow.core.async.MainThreadDispatcher;
-import com.roxiun.mellow.util.ChatUtils;
-import java.io.IOException;
-import java.util.List;
 import com.roxiun.mellow.feature.nicks.DenickQuery;
-import net.minecraft.command.CommandBase;
+import java.io.IOException;
+import java.util.ArrayList;
+import java.util.List;
 import net.minecraft.command.ICommandSender;
 import net.minecraft.util.BlockPos;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
 
-public class DenickCommand extends CommandBase {
+public final class DenickCommand extends MellowCommandBase {
+
+    private static final Logger LOGGER = LogManager.getLogger("Mellow");
 
     private final MellowOneConfig config;
     private final AuroraApi auroraApi;
@@ -39,39 +39,41 @@ public class DenickCommand extends CommandBase {
         try {
             query = DenickQuery.parse(args);
         } catch (IllegalArgumentException e) {
-            ChatUtils.sendCommandMessage(sender, "§c" + e.getMessage());
+            reply(sender, "§c" + e.getMessage());
             return;
         }
 
-        int finalsRange = DenickSearchOptions.range(config.finalsRange);
-        int bedsRange = DenickSearchOptions.range(config.bedsRange);
-        int max = DenickSearchOptions.limit(config.maxResults);
+        int finalsRange = DenickQuery.range(config.finalsRange);
+        int bedsRange = DenickQuery.range(config.bedsRange);
+        int max = DenickQuery.limit(config.maxResults);
         String key = config.auroraApiKey;
-        ChatUtils.sendCommandMessage(sender, "§aSearching for players...");
-        AsyncExecutor.getInstance().command(() -> {
+        reply(sender, "§aSearching for players...");
+
+        runAsync(() -> {
             try {
                 List<DenickQuery.Match> matches = query.search(auroraApi, finalsRange, bedsRange, max, key);
-                MainThreadDispatcher.run(() -> {
-                    if (matches.isEmpty()) {
-                        ChatUtils.sendCommandMessage(sender, query.isCombined()
-                            ? "§cNo shared matches in the returned results." : "§cNo players found.");
-                        return;
+                if (matches.isEmpty()) {
+                    replyAsync(sender, query.isCombined()
+                        ? "§cNo shared matches in the returned results." : "§cNo players found.");
+                    return;
+                }
+                List<String> lines = new ArrayList<>(matches.size() + 1);
+                lines.add("§a" + matches.size() + (query.isCombined() ? " players matched both stats:" : " players found:"));
+                for (DenickQuery.Match match : matches) {
+                    StringBuilder distances = new StringBuilder();
+                    if (match.bedsDistance != null) {
+                        distances.append("beds: ").append(distance(match.bedsDistance));
                     }
-                    ChatUtils.sendCommandMessage(sender, "§a" + matches.size()
-                        + (query.isCombined() ? " players matched both stats:" : " players found:"));
-                    for (DenickQuery.Match match : matches) {
-                        String distances = match.bedsDistance == null ? "" : "beds: " + distance(match.bedsDistance);
-                        if (match.finalsDistance != null) {
-                            if (!distances.isEmpty()) distances += ", ";
-                            distances += "finals: " + distance(match.finalsDistance);
-                        }
-                        ChatUtils.sendCommandMessage(sender, "§a" + match.name + " §7— " + distances);
+                    if (match.finalsDistance != null) {
+                        if (distances.length() > 0) distances.append(", ");
+                        distances.append("finals: ").append(distance(match.finalsDistance));
                     }
-                });
+                    lines.add("§a" + match.name + " §7— " + distances);
+                }
+                replyLinesAsync(sender, lines);
             } catch (IOException | RuntimeException e) {
-                MainThreadDispatcher.run(() -> ChatUtils.sendCommandMessage(sender,
-                    "§cSearch failed while fetching data from Aurora API. Please try again."));
-                e.printStackTrace();
+                LOGGER.warn("Aurora denick search failed: {}", e.getMessage());
+                replyAsync(sender, "§cSearch failed while fetching data from Aurora API. Please try again.");
             }
         });
     }
@@ -81,23 +83,14 @@ public class DenickCommand extends CommandBase {
     }
 
     @Override
-    public List<String> addTabCompletionOptions(
-        ICommandSender sender,
-        String[] args,
-        BlockPos pos
-    ) {
+    public List<String> addTabCompletionOptions(ICommandSender sender, String[] args, BlockPos pos) {
         if (args.length == 1) {
             return getListOfStringsMatchingLastWord(args, "finals", "beds");
         }
         if (args.length == 3) {
-            if (args[0].equalsIgnoreCase("finals")) return getListOfStringsMatchingLastWord(args, "beds");
-            if (args[0].equalsIgnoreCase("beds")) return getListOfStringsMatchingLastWord(args, "finals");
+            if ("finals".equalsIgnoreCase(args[0])) return getListOfStringsMatchingLastWord(args, "beds");
+            if ("beds".equalsIgnoreCase(args[0])) return getListOfStringsMatchingLastWord(args, "finals");
         }
         return null;
-    }
-
-    @Override
-    public int getRequiredPermissionLevel() {
-        return 0;
     }
 }

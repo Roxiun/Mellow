@@ -1,34 +1,29 @@
 package com.roxiun.mellow.commands;
 
-import com.roxiun.mellow.stats.GameRegistry;
-import com.mojang.authlib.GameProfile;
-import com.roxiun.mellow.api.hypixel.provider.StatsProvider;
-import com.roxiun.mellow.api.hypixel.provider.model.ProviderId;
+import com.google.gson.JsonObject;
+import com.roxiun.mellow.api.hypixel.ProviderId;
+import com.roxiun.mellow.api.hypixel.StatsProvider;
 import com.roxiun.mellow.cache.PlayerCache;
+import com.roxiun.mellow.cache.PlayerProfile;
 import com.roxiun.mellow.cache.ProfileFetchResult;
-import com.roxiun.mellow.config.MellowOneConfig;
-import com.roxiun.mellow.core.async.AsyncExecutor;
-import com.roxiun.mellow.core.async.MainThreadDispatcher;
-import com.roxiun.mellow.data.PlayerProfile;
 import com.roxiun.mellow.feature.profileviewer.PVGui;
+import com.roxiun.mellow.feature.profileviewer.PvDataParser;
+import com.roxiun.mellow.feature.profileviewer.PvSourceData;
 import com.roxiun.mellow.feature.stats.StatsFetchFailureFormatter;
-import com.roxiun.mellow.util.ChatUtils;
+import com.roxiun.mellow.net.MainThreadDispatcher;
+import com.roxiun.mellow.stats.GameRegistry;
 import java.util.Arrays;
 import java.util.List;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.network.NetworkPlayerInfo;
-import net.minecraft.command.CommandBase;
 import net.minecraft.command.ICommandSender;
 import net.minecraft.util.BlockPos;
 
-public class PVCommand extends CommandBase {
+public final class PVCommand extends MellowCommandBase {
 
     private final PlayerCache playerCache;
-    private final MellowOneConfig config;
 
-    public PVCommand(PlayerCache playerCache, MellowOneConfig config) {
+    public PVCommand(PlayerCache playerCache) {
         this.playerCache = playerCache;
-        this.config = config;
     }
 
     @Override
@@ -38,11 +33,7 @@ public class PVCommand extends CommandBase {
 
     @Override
     public List<String> getCommandAliases() {
-        return Arrays.asList(
-            "profileviewer",
-            "bedwarsprofileviewer",
-            "bwprofileviewer"
-        );
+        return Arrays.asList("profileviewer", "bedwarsprofileviewer", "bwprofileviewer");
     }
 
     @Override
@@ -53,81 +44,45 @@ public class PVCommand extends CommandBase {
     @Override
     public void processCommand(ICommandSender sender, String[] args) {
         if (args.length > 1) {
-            ChatUtils.sendCommandMessage(sender, "§cInvalid usage! Use /pv [username]");
+            reply(sender, "§cInvalid usage! Use /pv [username]");
             return;
         }
+        Minecraft mc = Minecraft.getMinecraft();
+        String username;
+        if (args.length == 0) {
+            if (mc == null || mc.thePlayer == null) {
+                reply(sender, "§cInvalid usage! Use /pv <username>");
+                return;
+            }
+            username = mc.thePlayer.getName();
+        } else {
+            username = args[0];
+        }
 
-        String username = args.length == 0
-            ? Minecraft.getMinecraft().thePlayer.getName()
-            : args[0];
-
-        ChatUtils.sendCommandMessage(
-            sender,
-            "§r§7Fetching profile for " + username + "..."
-        );
-
-        AsyncExecutor.getInstance().command(() -> {
+        reply(sender, "§r§7Fetching profile for " + username + "...");
+        runAsync(() -> {
             ProfileFetchResult result = playerCache.getProfileResult(username);
             PlayerProfile profile = result.getProfile();
-            String rawProviderData = playerCache.fetchRawPlayerData(username);
+            if (profile == null || profile.getStats(GameRegistry.BEDWARS) == null) {
+                replyAsync(sender, "§cFailed to fetch profile for: §r" + username
+                    + "§c (" + StatsFetchFailureFormatter.describe(result) + ")");
+                return;
+            }
+            JsonObject rawJson = playerCache.fetchRawJson(username);
             StatsProvider selectedProvider = playerCache.getSelectedProvider();
             ProviderId providerId = selectedProvider == null
                 ? ProviderId.HYPIXEL_PUBLIC
                 : selectedProvider.getProviderId();
-
-            if (profile == null || profile.getStats(GameRegistry.BEDWARS) == null) {
-                MainThreadDispatcher.run(() ->
-                    ChatUtils.sendCommandMessage(
-                        sender,
-                        "§cFailed to fetch profile for: §r" +
-                        username +
-                        "§c (" +
-                        StatsFetchFailureFormatter.describe(result) +
-                        ")"
-                    )
-                );
-                return;
-            }
+            PvSourceData parsed = PvDataParser.parse(rawJson, providerId);
 
             MainThreadDispatcher.run(() ->
-                Minecraft
-                    .getMinecraft()
-                    .displayGuiScreen(
-                        new PVGui(
-                            profile,
-                            rawProviderData,
-                            providerId,
-                            playerCache,
-                            config
-                        )
-                    )
+                Minecraft.getMinecraft().displayGuiScreen(new PVGui(profile, parsed, providerId, playerCache))
             );
         });
     }
 
     @Override
-    public List<String> addTabCompletionOptions(
-        ICommandSender sender,
-        String[] args,
-        BlockPos pos
-    ) {
-        if (args.length == 1) {
-            return getListOfStringsMatchingLastWord(
-                args,
-                Minecraft.getMinecraft()
-                    .getNetHandler()
-                    .getPlayerInfoMap()
-                    .stream()
-                    .map(NetworkPlayerInfo::getGameProfile)
-                    .map(GameProfile::getName)
-                    .toArray(String[]::new)
-            );
-        }
-        return null;
-    }
-
-    @Override
-    public int getRequiredPermissionLevel() {
-        return 0;
+    public List<String> addTabCompletionOptions(ICommandSender sender, String[] args, BlockPos pos) {
+        return completeFirstArgPlayers(args);
     }
 }
