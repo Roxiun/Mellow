@@ -2,9 +2,9 @@ package com.roxiun.mellow.stats;
 
 import com.google.gson.JsonObject;
 import com.roxiun.mellow.api.hypixel.HypixelPlayerData;
-import com.roxiun.mellow.api.model.*;
-import com.roxiun.mellow.api.hypixel.provider.model.ProviderId;
-import com.roxiun.mellow.data.PlayerProfile;
+import com.roxiun.mellow.api.*;
+import com.roxiun.mellow.api.hypixel.ProviderId;
+import com.roxiun.mellow.cache.PlayerProfile;
 import java.util.*;
 
 /** Parses cached provider data. Selection and network requests belong to callers. */
