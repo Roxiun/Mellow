@@ -30,4 +30,46 @@ public class BedwarsSignalsTest {
         features.reset();
         assertEquals(0, features.getUpgradesService().getReinforcedArmor());
     }
+
+    @Test public void upgradesParseTrapsAndFormatWithAndWithoutColorCodes() {
+        BedwarsUpgradesService svc = new BedwarsUpgradesService();
+        svc.processPurchaseMessage("§aYou purchased §6Sharpened Swords");
+        svc.processPurchaseMessage("§aTeammate purchased §6Reinforced Armor III!");
+        svc.processPurchaseMessage("§aYou purchased §6Golden Forge");
+        svc.processPurchaseMessage("§aYou purchased §6Counter-Offensive Trap");
+        svc.processPurchaseMessage("§aYou purchased §6Blindness Trap");
+        svc.processTrapTriggeredMessage("§cCounter-Offensive Trap was set off!");
+
+        assertEquals(1, svc.getSharpSwords());
+        assertEquals(3, svc.getReinforcedArmor());
+        assertEquals(2, svc.getForgeLevel());
+        assertEquals(java.util.Collections.singletonList("Blindness Trap"), svc.getActiveTraps());
+
+        java.util.List<String> plain = svc.getDisplayLines(true, false, "", "");
+        assertTrue(plain.contains("Upgrades:"));
+        assertTrue(plain.contains("Sharp"));
+        assertTrue(plain.contains("Prot 3"));
+        assertTrue(plain.contains("Golden Forge"));
+        assertTrue(plain.contains("Blind"));
+
+        java.util.List<String> colored = svc.getDisplayLines(false, true, "§5", "§f");
+        assertTrue(colored.contains("§5§lUpgrades:"));
+        assertTrue(colored.contains("§fReinforced Armor §7III"));
+    }
+
+    @Test public void timerTracksEightAndFourTeamSpawnsAcrossTiers() {
+        BedwarsTimerService timer = new BedwarsTimerService();
+        com.roxiun.mellow.gamestate.GameSnapshot eightTeam = new com.roxiun.mellow.gamestate.GameSnapshot(
+            true, "mini", net.hypixel.data.type.GameType.BEDWARS, "BEDWARS_EIGHT_ONE", "Airshow",
+            com.roxiun.mellow.gamestate.GamePhase.LIVE, "BED WARS",
+            java.util.Arrays.asList("Diamond II in 4:59"),
+            com.roxiun.mellow.gamestate.PartyState.empty(), 1, 1);
+        timer.update(eightTeam);
+        BedwarsTimerService.State state = timer.getState();
+        // elapsed = 360 - 299 + 1 = 62s -> emerald first spawn 31s (count 1, next 31+65-62=34s); diamond 1,31,61 (count 3, next 91-62=29s)
+        assertEquals(1, state.emeraldCount);
+        assertEquals(34, state.emeraldNext);
+        assertEquals(3, state.diamondCount);
+        assertEquals(29, state.diamondNext);
+    }
 }

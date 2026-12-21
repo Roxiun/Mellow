@@ -1,21 +1,19 @@
 package com.roxiun.mellow.feature.nicks;
 
 import com.roxiun.mellow.feature.tags.TagPolicy;
-import com.roxiun.mellow.api.hypixel.HypixelFeatures;
-import com.roxiun.mellow.feature.stats.ChatStatsFormatter;
+import com.roxiun.mellow.gamestate.HypixelFeatures;
 import com.roxiun.mellow.stats.StatScope;
 import com.roxiun.mellow.cache.PlayerCache;
-import com.roxiun.mellow.cache.ProfileFetchContext;
 import com.roxiun.mellow.cache.ProfileFetchResult;
 import com.roxiun.mellow.config.MellowOneConfig;
-import com.roxiun.mellow.core.async.AsyncExecutor;
-import com.roxiun.mellow.core.async.MainThreadDispatcher;
-import com.roxiun.mellow.data.PlayerProfile;
-import com.roxiun.mellow.data.TabStats;
+import com.roxiun.mellow.net.AsyncExecutor;
+import com.roxiun.mellow.net.MainThreadDispatcher;
+import com.roxiun.mellow.cache.PlayerProfile;
+import com.roxiun.mellow.cache.TabStats;
 import com.roxiun.mellow.feature.stats.StatsFetchFailureFormatter;
 import com.roxiun.mellow.util.ChatUtils;
-import com.roxiun.mellow.util.formatting.FormattingUtils;
-import com.roxiun.mellow.util.skins.SkinUtils;
+import com.roxiun.mellow.util.FormattingUtils;
+import com.roxiun.mellow.util.SkinUtils;
 import java.util.Collection;
 import java.util.EnumMap;
 import java.util.HashMap;
@@ -41,17 +39,10 @@ public class NickUtils {
     }
 
     public void updateNickedPlayers(Collection<String> onlinePlayers) {
-        if (mc.thePlayer == null || mc.thePlayer.sendQueue == null) return;
-
-        Map<String, NetworkPlayerInfo> playerInfoMap = new HashMap<>();
-        for (NetworkPlayerInfo info : mc.getNetHandler().getPlayerInfoMap()) {
-            if (info != null && info.getGameProfile() != null) {
-                playerInfoMap.put(info.getGameProfile().getName(), info);
-            }
-        }
+        if (onlinePlayers == null || onlinePlayers.isEmpty() || mc.thePlayer == null || mc.getNetHandler() == null) return;
 
         for (String player : onlinePlayers) {
-            NetworkPlayerInfo playerInfo = playerInfoMap.get(player);
+            NetworkPlayerInfo playerInfo = mc.getNetHandler().getPlayerInfo(player);
             if (
                 playerInfo != null &&
                 playerInfo.getGameProfile().getId() != null
@@ -113,7 +104,7 @@ public class NickUtils {
         final StatScope scope = selection == null ? null : selection.game().scope();
         AsyncExecutor.getInstance().profileIo(() -> {
             ProfileFetchResult result = playerCache.getSelectedProfileResult(
-                realName, selection, ProfileFetchContext.GENERAL, automatic
+                realName, selection, true, automatic
             );
             MainThreadDispatcher.run(() -> {
                 // Clearing the map or replacing this identity invalidates its pending fetch.
@@ -135,12 +126,12 @@ public class NickUtils {
     }
 
     private void announceProfile(String realName, PlayerProfile profile, StatScope scope, boolean automatic) {
-        String stats = ChatStatsFormatter.format(profile, scope);
+        String stats = profile == null ? "" : profile.chatStats(scope);
         if (!stats.isEmpty()) {
             ChatUtils.sendMessage(stats);
         }
         boolean ignored = automatic && com.roxiun.mellow.Mellow.tagIgnoreManager != null
-            && com.roxiun.mellow.Mellow.tagIgnoreManager.isTagIgnored(com.roxiun.mellow.util.UUIDUtils.fromString(profile.getUuid()));
+            && com.roxiun.mellow.Mellow.tagIgnoreManager.contains(com.roxiun.mellow.util.UUIDUtils.fromString(profile.getUuid()));
         java.util.Map<String, String> warnings = TagPolicy.warnings(
             profile.getTags(), !automatic || config.printBlacklistTags, ignored);
         for (java.util.Map.Entry<String, String> source : warnings.entrySet())

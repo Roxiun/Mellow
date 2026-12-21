@@ -1,9 +1,14 @@
-package com.roxiun.mellow.feature.profileviewer.model;
+package com.roxiun.mellow.feature.profileviewer;
 
 import java.util.Collections;
 import java.util.Map;
 
-public class PvSourceData {
+/** Immutable parsed BedWars/profile fields for Profile Viewer. */
+public final class PvSourceData {
+
+    private static final PvSourceData EMPTY = new PvSourceData(
+        Collections.emptyMap(), Collections.emptyMap(), 0, 0, 0, 0, 0, 0, 0, 0
+    );
 
     private final Map<String, Integer> bedwarsStats;
     private final Map<String, String> socialLinks;
@@ -15,7 +20,6 @@ public class PvSourceData {
     private final int tokens;
     private final int slumberTickets;
     private final int bedwarsExperience;
-    private final boolean valid;
 
     public PvSourceData(
         Map<String, Integer> bedwarsStats,
@@ -27,15 +31,10 @@ public class PvSourceData {
         int achievementPoints,
         int tokens,
         int slumberTickets,
-        int bedwarsExperience,
-        boolean valid
+        int bedwarsExperience
     ) {
-        this.bedwarsStats = bedwarsStats == null
-            ? Collections.emptyMap()
-            : Collections.unmodifiableMap(bedwarsStats);
-        this.socialLinks = socialLinks == null
-            ? Collections.emptyMap()
-            : Collections.unmodifiableMap(socialLinks);
+        this.bedwarsStats = bedwarsStats == null ? Collections.emptyMap() : Collections.unmodifiableMap(bedwarsStats);
+        this.socialLinks = socialLinks == null ? Collections.emptyMap() : Collections.unmodifiableMap(socialLinks);
         this.bedwarsLevel = Math.max(0, bedwarsLevel);
         this.networkLevel = Math.max(0, networkLevel);
         this.karma = Math.max(0, karma);
@@ -44,23 +43,10 @@ public class PvSourceData {
         this.tokens = Math.max(0, tokens);
         this.slumberTickets = Math.max(0, slumberTickets);
         this.bedwarsExperience = Math.max(0, bedwarsExperience);
-        this.valid = valid;
     }
 
     public static PvSourceData empty() {
-        return new PvSourceData(
-            Collections.<String, Integer>emptyMap(),
-            Collections.<String, String>emptyMap(),
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            false
-        );
+        return EMPTY;
     }
 
     public int bedwarsStat(String key) {
@@ -73,43 +59,12 @@ public class PvSourceData {
         return value == null ? "" : value;
     }
 
-    public Map<String, String> getSocialLinks() {
-        return socialLinks;
-    }
-
-    public int getBedwarsLevel() {
-        return bedwarsLevel;
-    }
-
-    public int getNetworkLevel() {
-        return networkLevel;
-    }
-
-    public int getKarma() {
-        return karma;
-    }
-
-    public int getGifted() {
-        return gifted;
-    }
-
-    public int getAchievementPoints() {
-        return achievementPoints;
-    }
-
-    public int getTokens() {
-        return tokens;
-    }
-
-    public int getSlumberTickets() {
-        return slumberTickets;
-    }
-
-    public int getBedwarsExperience() {
-        return bedwarsExperience;
-    }
-
-    public boolean isValid() {
-        return valid;
-    }
+    public int getBedwarsLevel() { return bedwarsLevel; }
+    public int getNetworkLevel() { return networkLevel; }
+    public int getKarma() { return karma; }
+    public int getGifted() { return gifted; }
+    public int getAchievementPoints() { return achievementPoints; }
+    public int getTokens() { return tokens; }
+    public int getSlumberTickets() { return slumberTickets; }
+    public int getBedwarsExperience() { return bedwarsExperience; }
 }

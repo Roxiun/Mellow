@@ -1,6 +1,6 @@
 package com.roxiun.mellow.feature.nicks;
 
-import com.roxiun.mellow.api.aurora.AuroraApi;
+import com.roxiun.mellow.api.supplemental.AuroraApi;
 import java.io.IOException;
 import java.util.Arrays;
 import java.util.Collections;
